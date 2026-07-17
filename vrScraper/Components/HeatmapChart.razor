@@ -1,0 +1,59 @@
+@using vrScraper.Services.Models
+@* Weekday x hour activity heatmap — amber sequential ramp. *@
+
+<div class="hm">
+    <div class="hm-grid">
+        @for (int wd = 0; wd < 7; wd++)
+        {
+            var localWd = wd;
+            <div class="hm-row">
+                <div class="hm-wday">@Weekdays[localWd]</div>
+                <div class="hm-cells">
+                    @for (int h = 0; h < 24; h++)
+                    {
+                        var cell = Get(localWd, h);
+                        var ratio = Max > 0 ? (double)cell.Sessions / Max : 0;
+                        <div class="hm-cell @(cell.Sessions == 0 ? "hm-zero" : "")"
+                             style="@(cell.Sessions > 0 ? $"background:{Shade(ratio)}" : "")">
+                            @if (cell.Sessions > 0)
+                            {
+                                <div class="hm-tip">
+                                    <div class="hm-tip-title">@Weekdays[localWd] · @h.ToString("00"):00</div>
+                                    <div class="hm-tip-row"><span>Sessions</span><b>@cell.Sessions</b></div>
+                                    <div class="hm-tip-row"><span>Watch h</span><b>@cell.WatchHours.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)</b></div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+        <div class="hm-row hm-axis">
+            <div class="hm-wday"></div>
+            <div class="hm-cells">
+                @for (int h = 0; h < 24; h++)
+                {
+                    <div class="hm-hlabel">@(h % 6 == 0 ? $"{h:00}" : "")</div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public List<HeatCell> Cells { get; set; } = new();
+    [Parameter] public int Max { get; set; }
+
+    private static readonly string[] Weekdays = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+
+    private HeatCell Get(int wd, int h)
+        => Cells.FirstOrDefault(c => c.Weekday == wd && c.Hour == h) ?? new HeatCell { Weekday = wd, Hour = h };
+
+    private static string Shade(double ratio)
+    {
+        // Perceptual boost so low counts stay visible; alpha 0.14 -> 1.0
+        var t = Math.Sqrt(Math.Clamp(ratio, 0, 1));
+        var alpha = (0.14 + 0.86 * t).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        return $"rgba(217, 119, 6, {alpha})";
+    }
+}

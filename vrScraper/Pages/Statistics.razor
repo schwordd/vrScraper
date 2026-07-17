@@ -1,0 +1,219 @@
+@page "/stats"
+@using System.Globalization
+@using vrScraper.Components
+@using vrScraper.Services.Interfaces
+@using vrScraper.Services.Models
+@inject IPlaybackStatsService StatsService
+
+<div class="stats-page">
+
+    <div class="stats-head">
+        <div class="stats-head-text">
+            <h1><i class="icon-chart-column stats-head-icon"></i> Playback Statistics</h1>
+            <p>
+                Viewing sessions from player events@if (_stats?.FirstLocal != null)
+                {<span> · @_stats.FirstLocal.Value.ToString("d MMM yy", CultureInfo.InvariantCulture) – @_stats.LastLocal!.Value.ToString("d MMM yy", CultureInfo.InvariantCulture)</span>}
+            </p>
+        </div>
+        <div class="stats-gap">
+            <span class="stats-gap-label">Session gap</span>
+            <div class="stats-seg">
+                @foreach (var g in _gaps)
+                {
+                    <button class="@(g == _gapMinutes ? "active" : "")" disabled="@_loading"
+                            @onclick="() => SetGap(g)">@g min</button>
+                }
+            </div>
+        </div>
+    </div>
+
+    @if (_loading)
+    {
+        <div class="stats-loading">
+            <div class="stats-spinner"></div>
+            <span>Computing statistics…</span>
+        </div>
+    }
+    else if (_stats == null || _stats.SessionCount == 0)
+    {
+        <div class="stats-empty">
+            <i class="icon-chart-column"></i>
+            <p>No playback data yet.</p>
+        </div>
+    }
+    else
+    {
+        <!-- Calendar over the whole period -->
+        <div class="stats-card">
+            <div class="card-head">
+                <div>
+                    <h2><i class="icon-calendar-days"></i> Calendar</h2>
+                    <p class="sub">Daily activity over the period (max 1 year)</p>
+                </div>
+                <div class="stats-seg">
+                    <button class="@(_calMetric == Metric.Watch ? "active" : "")" @onclick="() => _calMetric = Metric.Watch">Watch hrs</button>
+                    <button class="@(_calMetric == Metric.Sessions ? "active" : "")" @onclick="() => _calMetric = Metric.Sessions">Sessions</button>
+                    <button class="@(_calMetric == Metric.Videos ? "active" : "")" @onclick="() => _calMetric = Metric.Videos">Videos</button>
+                </div>
+            </div>
+            <CalendarHeatmap Days="_stats.Calendar" Metric="@_calMetric.ToString()" />
+        </div>
+
+        <!-- KPI cards -->
+        <div class="kpi-grid">
+            <div class="kpi-card">
+                <div class="kpi-icon"><i class="icon-layers"></i></div>
+                <div class="kpi-val">@_stats.SessionCount</div>
+                <div class="kpi-lbl">Viewing sessions</div>
+                <div class="kpi-foot">@_stats.ActiveDays active days</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-icon"><i class="icon-clapperboard"></i></div>
+                <div class="kpi-val">@Fmt(_stats.TotalVideosOpened)</div>
+                <div class="kpi-lbl">Videos opened</div>
+                <div class="kpi-foot">avg @Fmt(_stats.AvgVideosPerSession) / session</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-icon"><i class="icon-clock"></i></div>
+                <div class="kpi-val">@Fmt(_stats.TotalWatchHours)<small>h</small></div>
+                <div class="kpi-lbl">Total watch time</div>
+                <div class="kpi-foot">open time, incl. scrubbing</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-icon"><i class="icon-timer"></i></div>
+                <div class="kpi-val">@Fmt(_stats.AvgSessionMinutes)<small>min</small></div>
+                <div class="kpi-lbl">Avg session length</div>
+                <div class="kpi-foot">max @Fmt(_stats.MaxSessionMinutes) min</div>
+            </div>
+        </div>
+
+        <!-- Videos per session -->
+        <div class="stats-card">
+            <div class="card-head">
+                <div>
+                    <h2><i class="icon-chart-column-big"></i> Videos per session</h2>
+                    <p class="sub">How many videos were opened per viewing session</p>
+                </div>
+            </div>
+            <BarChart Items="DistItems()" />
+        </div>
+
+        <!-- Time distribution with metric toggle -->
+        <div class="stats-card">
+            <div class="card-head">
+                <div>
+                    <h2><i class="icon-trending-up"></i> When you watch</h2>
+                    <p class="sub">Distribution by time of day, weekday and month</p>
+                </div>
+                <div class="stats-seg">
+                    <button class="@(_metric == Metric.Watch ? "active" : "")" @onclick="() => _metric = Metric.Watch">Watch hrs</button>
+                    <button class="@(_metric == Metric.Sessions ? "active" : "")" @onclick="() => _metric = Metric.Sessions">Sessions</button>
+                    <button class="@(_metric == Metric.Videos ? "active" : "")" @onclick="() => _metric = Metric.Videos">Videos</button>
+                </div>
+            </div>
+
+            <div class="sub-block">
+                <div class="sub-title">Time of day <span>(start hour, local)</span></div>
+                <BarChart Items="TimeItems(_stats.ByHour)" />
+            </div>
+            <div class="sub-block">
+                <div class="sub-title">Weekday</div>
+                <BarChart Items="TimeItems(_stats.ByWeekday)" />
+            </div>
+            <div class="sub-block">
+                <div class="sub-title">Month</div>
+                <BarChart Items="TimeItems(_stats.ByMonth)" />
+            </div>
+        </div>
+
+        <!-- Heatmap -->
+        <div class="stats-card">
+            <div class="card-head">
+                <div>
+                    <h2><i class="icon-flame"></i> Activity heatmap</h2>
+                    <p class="sub">Weekday × hour — sessions started</p>
+                </div>
+            </div>
+            <HeatmapChart Cells="_stats.Heatmap" Max="_stats.HeatmapMax" />
+        </div>
+
+        <p class="stats-note">
+            <b>How to read:</b> "Videos" = <b>opened</b> distinct videos incl. brief scrubbing/preview, not fully watched.
+            "Watch time" = span from first→last event per session (the app had the video open).
+            A session breaks after @_gapMinutes min of inactivity. Times in local timezone.
+            Based on @Fmt(_stats.TotalEvents) player events.
+        </p>
+    }
+</div>
+
+@code {
+    private PlaybackStats? _stats;
+    private bool _loading = true;
+    private int _gapMinutes = 60;
+    private readonly int[] _gaps = { 30, 60, 90 };
+
+    private enum Metric { Watch, Sessions, Videos }
+    private Metric _metric = Metric.Watch;
+    private Metric _calMetric = Metric.Watch;
+
+    private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+    }
+
+    private async Task SetGap(int gap)
+    {
+        if (gap == _gapMinutes) return;
+        _gapMinutes = gap;
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        _loading = true;
+        StateHasChanged();
+        _stats = await StatsService.ComputeStats(_gapMinutes);
+        _loading = false;
+    }
+
+    private static string Fmt(double v)
+        => v == Math.Floor(v) ? ((long)v).ToString("#,0", Inv) : v.ToString("#,0.0", Inv);
+
+    private List<BarChart.BarDatum> DistItems()
+        => _stats!.VideosPerSessionDist.Select(d => new BarChart.BarDatum
+        {
+            Label = d.Label,
+            Value = d.Count,
+            ValueText = d.Count.ToString(),
+            TooltipTitle = $"{d.Label} videos",
+            Tooltip = new() { ("Sessions", d.Count.ToString()) }
+        }).ToList();
+
+    private List<BarChart.BarDatum> TimeItems(List<TimeBucket> src)
+        => src.Select(b => new BarChart.BarDatum
+        {
+            Label = b.Label,
+            Dim = b.Dim,
+            Value = _metric switch
+            {
+                Metric.Sessions => b.Sessions,
+                Metric.Videos => b.Videos,
+                _ => b.WatchHours
+            },
+            ValueText = _metric switch
+            {
+                Metric.Sessions => b.Sessions > 0 ? b.Sessions.ToString() : "",
+                Metric.Videos => b.Videos > 0 ? Fmt(b.Videos) : "",
+                _ => b.WatchHours > 0 ? Fmt(b.WatchHours) : ""
+            },
+            TooltipTitle = b.Label,
+            Tooltip = new()
+            {
+                ("Sessions", b.Sessions.ToString()),
+                ("Videos", Fmt(b.Videos)),
+                ("Watch h", Fmt(b.WatchHours))
+            }
+        }).ToList();
+}

@@ -1,0 +1,129 @@
+@using System.Globalization
+@using vrScraper.Services.Models
+@* GitHub-style calendar heatmap of daily activity. *@
+
+<div class="cal">
+    @if (_weeks.Count > 0)
+    {
+        <div class="cal-scroll">
+            <div class="cal-months">
+                <div class="cal-wdaycol"></div>
+                @foreach (var w in _weeks)
+                {
+                    <div class="cal-month">@w.MonthLabel</div>
+                }
+            </div>
+            <div class="cal-body">
+                <div class="cal-wdaycol">
+                    <div class="cal-wlabel"></div>
+                    <div class="cal-wlabel">Mon</div>
+                    <div class="cal-wlabel"></div>
+                    <div class="cal-wlabel">Wed</div>
+                    <div class="cal-wlabel"></div>
+                    <div class="cal-wlabel">Fri</div>
+                    <div class="cal-wlabel"></div>
+                </div>
+                @foreach (var w in _weeks)
+                {
+                    <div class="cal-week">
+                        @foreach (var day in w.Days)
+                        {
+                            if (day == null)
+                            {
+                                <div class="cal-cell cal-pad"></div>
+                            }
+                            else
+                            {
+                                var val = ValueOf(day);
+                                var ratio = _max > 0 ? val / _max : 0;
+                                <div class="cal-cell @(val <= 0 ? "cal-zero" : "")"
+                                     style="@(val > 0 ? $"background:{Shade(ratio)}" : "")">
+                                    <div class="cal-tip">
+                                        <div class="cal-tip-title">@day.Date.ToString("ddd, d MMM yyyy", CultureInfo.InvariantCulture)</div>
+                                        <div class="cal-tip-row"><span>Sessions</span><b>@day.Sessions</b></div>
+                                        <div class="cal-tip-row"><span>Videos</span><b>@day.Videos.ToString("#,0", CultureInfo.InvariantCulture)</b></div>
+                                        <div class="cal-tip-row"><span>Watch h</span><b>@day.WatchHours.ToString("0.0", CultureInfo.InvariantCulture)</b></div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+        <div class="cal-legend">
+            <span>Less</span>
+            <div class="cal-cell cal-zero"></div>
+            <div class="cal-cell" style="background:@Shade(0.25)"></div>
+            <div class="cal-cell" style="background:@Shade(0.5)"></div>
+            <div class="cal-cell" style="background:@Shade(0.75)"></div>
+            <div class="cal-cell" style="background:@Shade(1)"></div>
+            <span>More</span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public List<DayActivity> Days { get; set; } = new();
+    [Parameter] public string Metric { get; set; } = "Watch";
+
+    private List<Week> _weeks = new();
+    private double _max = 0;
+
+    protected override void OnParametersSet()
+    {
+        _max = Days.Count > 0 ? Days.Max(ValueOf) : 0;
+        _weeks = BuildWeeks();
+    }
+
+    private double ValueOf(DayActivity d) => Metric switch
+    {
+        "Sessions" => d.Sessions,
+        "Videos" => d.Videos,
+        _ => d.WatchHours
+    };
+
+    private List<Week> BuildWeeks()
+    {
+        var weeks = new List<Week>();
+        if (Days.Count == 0) return weeks;
+
+        // Pad leading days so the first column starts on Monday.
+        int lead = MondayIndex(Days[0].Date.DayOfWeek);
+        var cells = new List<DayActivity?>();
+        for (int i = 0; i < lead; i++) cells.Add(null);
+        cells.AddRange(Days.Cast<DayActivity?>());
+        while (cells.Count % 7 != 0) cells.Add(null);
+
+        string lastMonth = "";
+        for (int i = 0; i < cells.Count; i += 7)
+        {
+            var slice = cells.GetRange(i, 7);
+            // month label: first real day in the week whose month differs from previous column
+            var firstReal = slice.FirstOrDefault(c => c != null);
+            var label = "";
+            if (firstReal != null)
+            {
+                var m = firstReal.Date.ToString("MMM", CultureInfo.InvariantCulture);
+                if (m != lastMonth) { label = m; lastMonth = m; }
+            }
+            weeks.Add(new Week { Days = slice, MonthLabel = label });
+        }
+        return weeks;
+    }
+
+    private static int MondayIndex(DayOfWeek d) => ((int)d + 6) % 7;
+
+    private static string Shade(double ratio)
+    {
+        var t = Math.Sqrt(Math.Clamp(ratio, 0, 1));
+        var alpha = (0.16 + 0.84 * t).ToString("0.00", CultureInfo.InvariantCulture);
+        return $"rgba(217, 119, 6, {alpha})";
+    }
+
+    private class Week
+    {
+        public List<DayActivity?> Days { get; set; } = new();
+        public string MonthLabel { get; set; } = "";
+    }
+}

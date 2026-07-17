@@ -1,0 +1,48 @@
+@* Reusable single-series bar chart — pure CSS, amber gradient, hover tooltip. *@
+
+<div class="bc-chart" style="--bc-count:@(Items?.Count ?? 0)">
+    @if (Items != null && Items.Count > 0)
+    {
+        var max = Items.Max(i => i.Value);
+        if (max <= 0) { max = 1; }
+        @foreach (var item in Items)
+        {
+            var pct = (int)Math.Round(item.Value / max * 100.0);
+            <div class="bc-col @(item.Dim ? "bc-dim" : "")">
+                <div class="bc-bar-wrap">
+                    <div class="bc-bar @(item.Value <= 0 ? "bc-empty" : "")" style="height:@(pct)%">
+                        @if (item.Value > 0 && !string.IsNullOrEmpty(item.ValueText))
+                        {
+                            <span class="bc-dl">@item.ValueText</span>
+                        }
+                        @if (item.Tooltip is { Count: > 0 })
+                        {
+                            <div class="bc-tip">
+                                <div class="bc-tip-title">@item.TooltipTitle</div>
+                                @foreach (var (k, v) in item.Tooltip)
+                                {
+                                    <div class="bc-tip-row"><span>@k</span><b>@v</b></div>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+                <div class="bc-xlabel">@item.Label</div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public List<BarDatum>? Items { get; set; }
+
+    public class BarDatum
+    {
+        public string Label { get; set; } = "";
+        public double Value { get; set; }
+        public string ValueText { get; set; } = "";
+        public bool Dim { get; set; }
+        public string TooltipTitle { get; set; } = "";
+        public List<(string, string)>? Tooltip { get; set; }
+    }
+}

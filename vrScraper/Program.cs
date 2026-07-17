@@ -124,6 +124,7 @@ namespace vrScraper
       builder.Services.AddSingleton<ITitleNormalizationService, TitleNormalizationService>();
       builder.Services.AddSingleton<IThePornDbService, ThePornDbService>();
       builder.Services.AddSingleton<IDailySnapshotService, DailySnapshotService>();
+      builder.Services.AddSingleton<IPlaybackStatsService, PlaybackStatsService>();
       builder.Services.AddHostedService(sp => (DailySnapshotService)sp.GetRequiredService<IDailySnapshotService>());
       // Add scheduled scraping background service
       builder.Services.AddHostedService<ScheduledScrapingService>();

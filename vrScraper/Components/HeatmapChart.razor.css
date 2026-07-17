@@ -1,0 +1,119 @@
+.hm {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.hm-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 560px;
+}
+
+.hm-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.hm-wday {
+    width: 26px;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--color-text-muted, #94a3b8);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.hm-cells {
+    display: grid;
+    grid-template-columns: repeat(24, 1fr);
+    gap: 4px;
+    flex: 1;
+}
+
+.hm-cell {
+    aspect-ratio: 1 / 1;
+    border-radius: 4px;
+    background: var(--color-surface-sunken, #f1f5f9);
+    position: relative;
+    transition: transform var(--transition-fast, 150ms ease), box-shadow var(--transition-fast, 150ms ease);
+}
+
+.hm-cell.hm-zero {
+    background: var(--color-surface-sunken, #f1f5f9);
+}
+
+.hm-cell:not(.hm-zero):hover {
+    transform: scale(1.18);
+    box-shadow: 0 0 0 2px var(--color-surface, #fff), 0 4px 10px rgba(217, 119, 6, 0.35);
+    z-index: 5;
+}
+
+/* ---- Tooltip ---- */
+.hm-tip {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%) translateY(4px);
+    background: var(--color-text, #0f172a);
+    color: #fff;
+    border-radius: 8px;
+    padding: 7px 10px;
+    min-width: 118px;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease, transform 120ms ease;
+    z-index: 20;
+}
+
+.hm-cell:hover .hm-tip {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+
+.hm-tip::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 5px solid transparent;
+    border-top-color: var(--color-text, #0f172a);
+}
+
+.hm-tip-title {
+    font-weight: 700;
+    font-size: 11.5px;
+    margin-bottom: 4px;
+    white-space: nowrap;
+}
+
+.hm-tip-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.72);
+    line-height: 1.6;
+}
+
+.hm-tip-row b {
+    color: #fff;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---- Hour axis ---- */
+.hm-axis {
+    margin-top: 2px;
+}
+
+.hm-hlabel {
+    font-size: 10px;
+    color: var(--color-text-muted, #94a3b8);
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+}
