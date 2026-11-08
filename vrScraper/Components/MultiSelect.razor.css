@@ -192,13 +192,14 @@
 .multi-select-check.checked::after {
     content: '';
     position: absolute;
-    left: 3px;
-    top: 0;
-    width: 5px;
-    height: 9px;
+    left: 50%;
+    top: 50%;
+    width: 4px;
+    height: 8px;
+    box-sizing: border-box;
     border: solid #fff;
     border-width: 0 2px 2px 0;
-    transform: rotate(45deg);
+    transform: translate(-50%, -60%) rotate(45deg);
 }
 
 .multi-select-option-text {

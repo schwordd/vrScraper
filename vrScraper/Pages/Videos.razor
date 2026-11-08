@@ -421,6 +421,7 @@
     private List<DbVideoItem>? _cachedRandomItems = null;
     private List<DbVideoItem>? _cachedFilteredItems = null;
     private List<DbVideoItem>? _cachedBaseFilteredItems = null;
+    private List<DbVideoItem>? _cachedFacetFilteredItems = null;
     private List<(DbTag Tag, long Count)>? _cachedSortedTags = null;
     private List<(DbStar Star, long Count)>? _cachedSortedActresses = null;
     private HashSet<long>? _cachedAllWatchlistVideoIds = null;
@@ -431,6 +432,7 @@
         _cachedRandomItems = null;
         _cachedFilteredItems = null;
         _cachedBaseFilteredItems = null;
+        _cachedFacetFilteredItems = null;
         _cachedSortedTags = null;
         _cachedSortedActresses = null;
         _cachedAllWatchlistVideoIds = null;
@@ -661,6 +663,18 @@
         return true;
     }
 
+    // Alle Filter inkl. Tag-/Darstellerinnen-Auswahl (UND-verknuepft): Basis fuer die
+    // Facetten-Zaehler, damit jede Auswahl die Zaehler aller anderen Eintraege einschraenkt.
+    private List<DbVideoItem> FacetFilteredItems
+    {
+        get
+        {
+            if (_cachedFacetFilteredItems != null) return _cachedFacetFilteredItems;
+            _cachedFacetFilteredItems = BaseFilteredItems.Where(PassesFacetFilters).ToList();
+            return _cachedFacetFilteredItems;
+        }
+    }
+
     private bool MatchesFilters(DbVideoItem v) =>
         PassesGlobalFilters(v) && PassesUserFilters(v) && PassesFacetFilters(v);
 
@@ -670,10 +684,7 @@
         {
             if (_cachedSortedTags != null) return _cachedSortedTags;
 
-            var baseItems = BaseFilteredItems;
-            if (SelectedActresses.Count > 0)
-                baseItems = baseItems.Where(v => SelectedActresses.All(a => v.Stars.Any(s => s.Name == a))).ToList();
-            var tagCounts = baseItems
+            var tagCounts = FacetFilteredItems
                 .SelectMany(v => v.Tags.Where(t => t.ApprovalStatus == DB.Models.TagApprovalStatus.Approved))
                 .GroupBy(t => t.Name)
                 .ToDictionary(g => g.Key, g => (long)g.Count());
@@ -693,10 +704,7 @@
         {
             if (_cachedSortedActresses != null) return _cachedSortedActresses;
 
-            var baseItems = BaseFilteredItems;
-            if (SelectedTags.Count > 0)
-                baseItems = baseItems.Where(v => SelectedTags.All(t => v.Tags.Any(a => a.Name == t))).ToList();
-            var starCounts = baseItems
+            var starCounts = FacetFilteredItems
                 .SelectMany(v => v.Stars)
                 .GroupBy(s => s.Name)
                 .ToDictionary(g => g.Key, g => (long)g.Count());
