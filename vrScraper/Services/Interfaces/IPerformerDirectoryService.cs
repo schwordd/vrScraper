@@ -21,6 +21,12 @@ namespace vrScraper.Services.Interfaces
 
     void Stop();
 
+    /// <summary>Imports the directory if it was never imported or is older than 7 days (or always with force), then matches all titles.</summary>
+    Task ImportIfDueAsync(bool force, CancellationToken ct);
+
+    /// <summary>Matches directory names only in the given videos' titles (used after scraping new videos).</summary>
+    Task MatchVideosAsync(IReadOnlyCollection<long> videoIds, CancellationToken ct);
+
     /// <summary>Name-like word pairs found in many titles that are not yet an actress.</summary>
     Task<List<PerformerSuggestion>> GetSuggestions(int minVideos = 3);
 

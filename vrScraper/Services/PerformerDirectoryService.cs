@@ -43,7 +43,7 @@ namespace vrScraper.Services
     // ------------------------------------------------------------------ runner
 
     public void StartImportAndMatch() => Start("Import", async ct => { await ImportDirectory(ct); await MatchTitles(ct); });
-    public void StartMatch() => Start("Match", MatchTitles);
+    public void StartMatch() => Start("Match", ct => MatchTitles(ct));
     public void Stop() => _cts?.Cancel();
 
     private void Start(string name, Func<CancellationToken, Task> work)
@@ -135,6 +135,19 @@ namespace vrScraper.Services
       logger.LogInformation("Performer directory imported: {Count} entries", imported);
     }
 
+    public async Task ImportIfDueAsync(bool force, CancellationToken ct)
+    {
+      var (count, last) = await GetDirectoryInfo();
+      var due = force || count == 0 || last == null || DateTime.UtcNow - last.Value > TimeSpan.FromDays(7);
+      if (due)
+        await ImportDirectory(ct);
+      // Abgleich ueber alle Titel ist billig (Sekunden) - immer, damit neue Verzeichnisnamen greifen
+      await MatchTitles(ct, null, pauseAtEnd: false);
+    }
+
+    public Task MatchVideosAsync(IReadOnlyCollection<long> videoIds, CancellationToken ct) =>
+      videoIds.Count == 0 ? Task.CompletedTask : MatchTitles(ct, videoIds, pauseAtEnd: false);
+
     // ------------------------------------------------------------------ title index + matching
 
     private sealed class TitleIndex
@@ -143,9 +156,14 @@ namespace vrScraper.Services
       public required Dictionary<string, List<int>> ByWord { get; init; }
     }
 
-    private async Task<TitleIndex> BuildIndex()
+    private async Task<TitleIndex> BuildIndex(IReadOnlyCollection<long>? onlyVideoIds = null)
     {
       var all = await videoService.GetAllVideoItemsIncludingMerged();
+      if (onlyVideoIds != null)
+      {
+        var only = onlyVideoIds.ToHashSet();
+        all = all.Where(v => only.Contains(v.Id)).ToList();
+      }
       var videos = all.Select(v =>
       {
         // Eigene Zeile, nicht das zusammengerechnete Gesamt-Video
@@ -206,10 +224,11 @@ namespace vrScraper.Services
       return words;
     }
 
-    private async Task MatchTitles(CancellationToken ct)
+    private async Task MatchTitles(CancellationToken ct, IReadOnlyCollection<long>? onlyVideoIds = null, bool pauseAtEnd = true)
     {
       _status = "Matching directory names against titles...";
-      var index = await BuildIndex();
+      var index = await BuildIndex(onlyVideoIds);
+      if (index.Videos.Count == 0) return;
 
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
@@ -268,8 +287,11 @@ namespace vrScraper.Services
       logger.LogInformation("Directory matching: {Created} new actresses, {Linked} video links", created, linked);
       _status = $"✓ {created} new actresses detected, linked to {affected.Count} videos";
       if (affected.Count > 0)
-        await videoService.ReloadVideos();
-      await Task.Delay(5000, CancellationToken.None);
+      {
+        if (onlyVideoIds != null) await videoService.RefreshVideos(affected.ToList());
+        else await videoService.ReloadVideos();
+      }
+      if (pauseAtEnd) await Task.Delay(5000, CancellationToken.None);
     }
 
     // ------------------------------------------------------------------ B) suggestions

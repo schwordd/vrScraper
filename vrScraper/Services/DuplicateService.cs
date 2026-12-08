@@ -94,6 +94,24 @@ namespace vrScraper.Services
 
     public void StopHashing() => _cts?.Cancel();
 
+    public async Task RunHashingAsync(CancellationToken ct)
+    {
+      if (_hashingInProgress) return; // laeuft bereits (z. B. per Button gestartet)
+      _hashingInProgress = true;
+      try
+      {
+        await RunHashing(ct);
+      }
+      finally
+      {
+        _hashingInProgress = false;
+        _hashingStatus = string.Empty;
+      }
+    }
+
+    public async Task<int> CountSuggestions(CancellationToken ct = default) =>
+      (await FindDuplicates(10, ct)).Count;
+
     private enum FetchResult { Ok, NotFound, Throttled, Failed }
 
     private async Task RunHashing(CancellationToken ct)

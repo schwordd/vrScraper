@@ -497,6 +497,12 @@ namespace vrScraper.Scrapers
           throw new ScrapeBlockedException($"HTTP {(int)response.StatusCode} for {url}");
 
         var html = await response.Content.ReadAsStringAsync(cancellationToken);
+
+        // Geloeschte Videos (z. B. Copyright) liefern HTTP 200 mit Hinweis statt Player:
+        // <div id="movieplayer-left" class="hdpnotfound"> ... "Video has been deleted"
+        if (html.Contains("class=\"hdpnotfound\"", StringComparison.Ordinal))
+          throw new VideoNotFoundException(url, 410);
+
         var doc = new HtmlDocument();
         doc.LoadHtml(html);
         return doc;
@@ -556,7 +562,10 @@ namespace vrScraper.Scrapers
           try
           {
             // JSON parsen
-            var jsonObject = JsonDocument.Parse(node.InnerText);
+            // Manche Seiten haben rohe Zeilenumbrueche/Tabs in Strings (z. B. Beschreibung) - in JSON ungueltig,
+            // als Leerzeichen ist es ausserhalb wie innerhalb von Strings unschaedlich
+            var json = node.InnerText.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
+            var jsonObject = JsonDocument.Parse(json);
 
             // Prüfen, ob @type = "VideoObject" existiert
             if (jsonObject.RootElement.TryGetProperty("@type", out var typeProperty) && typeProperty.GetString() == "VideoObject")

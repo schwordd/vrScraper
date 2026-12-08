@@ -19,6 +19,9 @@ namespace vrScraper.Scrapers
     private const string Quality4K = "4K (2160p)";
 
     private EpornerApiClient? _api;
+
+    /// <summary>Videos that got their details in the last API scrape (new + resumed) - for follow-up steps.</summary>
+    public IReadOnlyList<long> LastProcessedVideoIds { get; private set; } = [];
     private EpornerApiClient Api => _api ??= new EpornerApiClient(logger);
 
     // ------------------------------------------------------------------ runner
@@ -62,6 +65,7 @@ namespace vrScraper.Scrapers
         {
           _scrapingInprogress = false;
           _scrapingStatus = string.Empty;
+          _pipelineStep = string.Empty;
           _currentVideoThumbnail = null;
           _currentVideoTitle = null;
           await vs.ReloadVideos();
@@ -76,7 +80,7 @@ namespace vrScraper.Scrapers
 
     // ------------------------------------------------------------------ 1. new videos
 
-    private async Task RunApiScrapeNewWithLog(int daysBack, CancellationToken ct)
+    private async Task RunApiScrapeNewWithLog(int daysBack, CancellationToken ct, bool triggerHashing = true)
     {
       var scrapeLogService = serviceProvider.GetRequiredService<IScrapeLogService>();
       DbScrapeLog? log = null;
@@ -95,7 +99,8 @@ namespace vrScraper.Scrapers
       {
         result = await ScrapeNewViaApi(daysBack, ct);
         status = "Completed";
-        StartHashingOfNewVideos();
+        if (triggerHashing)
+          StartHashingOfNewVideos();
       }
       catch (OperationCanceledException)
       {
@@ -204,6 +209,7 @@ namespace vrScraper.Scrapers
           Thumbnail = api.DefaultThumb?.Src,
           Title = api.Title ?? string.Empty,
           Views = api.Views,
+          Fps = api.Quality?.Fps > 0 ? api.Quality.Fps : null,
           ParsedDetails = false,
           AddedUTC = DateTime.UtcNow
         };
@@ -221,6 +227,7 @@ namespace vrScraper.Scrapers
         candidates.Count, newVideos.Count, resumeVideos.Count);
 
       var toProcess = newVideos.Concat(resumeVideos).ToList();
+      LastProcessedVideoIds = toProcess.Select(v => v.Db.Id).ToList();
 
       // --- Phase 3: details (page for soft tags, API as fallback)
       var titleNormService = await GetTitleNormServiceIfEnabled();

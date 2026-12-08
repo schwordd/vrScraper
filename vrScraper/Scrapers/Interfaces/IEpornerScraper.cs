@@ -15,6 +15,20 @@ namespace vrScraper.Scrapers.Interfaces
     void StartDeleteErrorItems();
     void StartReparseInformations();
 
+    // Maintenance pipelines
+    /// <summary>"Scrape": new videos fully enriched (details, actresses, fingerprints) + status sync. Also used nightly.</summary>
+    void StartScrapePipeline();
+    /// <summary>
+    /// "Full refresh": status sync, complete catalog comparison, details of missing videos, actress directory,
+    /// every existing video again, fingerprints. Very long; continues an open run unless startOver.
+    /// stopAfterHours stops it automatically like the Stop button.
+    /// </summary>
+    void StartFullRefresh(bool startOver, double? stopAfterHours);
+    /// <summary>Open/paused run and counts for the duration warning.</summary>
+    Task<FullRefreshState> GetFullRefreshState();
+    /// <summary>Current pipeline step ("Step 2/5: Actress detection"), empty when no pipeline runs.</summary>
+    string PipelineStep { get; }
+
     // Official API v2
     void StartApiScrapeNew(int daysBack);
     void StartApiStatusSync();

@@ -12,83 +12,149 @@
     </select>
 </div>
 
-<div class="scraper">
-    <div class="pe-2">
-        <label for="startPage">Start Page:</label>
-        <InputNumber @bind-Value="startPage" id="startPage" class="form-control input-width-small page-number-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                     title="First listing page to scan for new videos (1 = newest)" />
-    </div>
-    <div class="pe-2">
-        <label for="count">Pages:</label>
-        <InputNumber @bind-Value="count" id="count" class="form-control input-width-small page-number-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                     title="Number of listing pages to scan (-1 = all pages)" />
-    </div>
-    <div class="pe-2">
-        <button class="btn btn-primary" @onclick="Scrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                title="Scans the listing pages above for new videos and adds them incl. tags and actresses. Existing videos are skipped.">Scrape</button>
-    </div>
-    <div class="pe-2">
-        <button class="btn btn-warning stop-button" @onclick="StopScraping" disabled="@(!(SelectedScraper?.ScrapingInProgress ?? false))"
-                title="Stops the running operation (scrape or any maintenance task below). Progress made so far is kept.">
-            <i class="icon-square"></i> Stop
+<div class="scraper-main">
+    <button class="btn btn-primary" @onclick="MainScrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+            title="@(SelectedScraper is IEpornerScraper ? "Finds all new VR 4K videos and fully processes them: details, soft tags, actresses, resolution/fps/bitrate, thumbnail fingerprints. Then removes videos that disappeared online and counts duplicate suggestions. Runs the same way every night." : "Scans the listing pages (see Advanced) for new videos.")">
+        <i class="icon-download"></i> Scrape
+    </button>
+    @if (SelectedScraper is IEpornerScraper)
+    {
+        <button class="btn btn-outline-secondary" @onclick="PrepareFullRefresh" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                title="Makes the DB complete: compares the whole online catalog, adds missing videos and processes ALL videos again (details, actresses, quality data, fingerprints). Takes very long - you get an estimate first. Can be stopped and continued.">
+            <i class="icon-refresh-cw"></i> Full refresh…@(_frPausedStep > 0 ? $" (paused at {_frPausedStep}/7)" : "")
         </button>
-    </div>
+    }
+    <button class="btn btn-warning stop-button" @onclick="StopScraping" disabled="@(!(SelectedScraper?.ScrapingInProgress ?? false))"
+            title="Stops the running operation. Progress made so far is kept; the next run continues.">
+        <i class="icon-square"></i> Stop
+    </button>
 </div>
 
-@if (SelectedScraper is IEpornerScraper)
+@if (_fr != null)
 {
-    <div class="scraper-maintenance">
-        <span class="maintenance-label">API</span>
-
-        <label for="apiDays" class="api-days-label" title="How far back 'Scrape new' looks. 0 = since the last API scan (first run: 30 days)">Days back</label>
-        <InputNumber @bind-Value="apiDaysBack" id="apiDays" class="form-control api-days-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                     title="How far back 'Scrape new' looks. 0 = since the last API scan (first run: 30 days)" />
-
-        <button class="btn btn-sm btn-outline-primary" @onclick="ApiScrapeNew" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                title="Finds new VR 4K videos via the official API - complete, unlike the listing pages which are not sorted by date. Details (soft tags) are loaded from the video page.">
-            Scrape new
-        </button>
-        <button class="btn btn-sm btn-outline-secondary" @onclick="ApiStatusSync" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                title="Checks ALL videos of this site via the API (100 per request, takes minutes). Deletes a video only if the API reports it removed AND its page returns 404. Clears error marks of working videos.">
-            Sync status
-        </button>
-        <button class="btn btn-sm btn-outline-secondary" @onclick="ApiRescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                title="Refreshes categories, actresses, views, rating, title and duration of ALL videos via the API (about 3 h instead of days). Soft tags are kept as they are (not available via API).">
-            reScrape all
-        </button>
+    var paused = _fr.PausedStartedUtc != null;
+    <div class="full-refresh-warning">
+        <div class="frw-title"><i class="icon-triangle-alert"></i> Full refresh takes very long - estimated @FormatHours(EstimateTotal())</div>
+        @if (paused)
+        {
+            <p>An unfinished run from <strong>@_fr.PausedStartedUtc!.Value.ToLocalTime().ToString("g")</strong> is paused at
+               <strong>step @_fr.PausedStep/7</strong>. Continue picks it up exactly there.</p>
+        }
+        <ul class="frw-steps">
+            <li class="@StepClass(1)">1. Status sync - minutes</li>
+            <li class="@StepClass(2)">2. Catalog comparison (all VR 4K online) - @FormatHours(EstimateCatalog())@(paused && _fr.CatalogPage > 0 ? $", at page {_fr.CatalogPage:N0}" : "")</li>
+            <li class="@StepClass(3)">3. Details of missing videos - @FormatHours(EstimateMissing())@(_fr.PausedStep <= 2 ? " (rough: ~25 % of the catalog is missing)" : $" ({_fr.UnparsedVideos:N0} videos)")</li>
+            <li class="@StepClass(4)">4. Actress directory - minutes</li>
+            <li class="@StepClass(5)">5. Refresh @_fr.VideosRemaining.ToString("N0") of @_fr.VideosTotal.ToString("N0") existing videos - @FormatHours(EstimateRefresh())</li>
+            <li class="@StepClass(6)">6. Thumbnail fingerprints - about 1 hour for new videos</li>
+            <li class="@StepClass(7)">7. Duplicate check - seconds</li>
+        </ul>
+        <p class="frw-muted">
+            Your likes, plays, ratings and lists are never touched. Videos removed online are only deleted if you never interacted with them.
+            You can stop at any time or let it stop itself - the next start continues where it stopped, also after an app restart.
+            The nightly scrape is skipped while a full refresh is running.
+        </p>
+        <div class="frw-hours">
+            <label for="frHours">Stop automatically after</label>
+            <InputNumber @bind-Value="_stopAfterHours" id="frHours" class="form-control frw-hours-input" />
+            <span>hours (empty = until finished)</span>
+        </div>
+        <div class="frw-actions">
+            @if (paused)
+            {
+                <button class="btn btn-danger" @onclick="() => StartFullRefresh(false)"><i class="icon-play"></i> Continue</button>
+                <button class="btn btn-outline-danger" @onclick="() => StartFullRefresh(true)" title="Discards the progress of the paused run and starts from step 1">Start over</button>
+            }
+            else
+            {
+                <button class="btn btn-danger" @onclick="() => StartFullRefresh(true)"><i class="icon-play"></i> Start anyway</button>
+            }
+            <button class="btn btn-outline-secondary" @onclick="() => _fr = null">Cancel</button>
+        </div>
     </div>
 }
 
-@if (SelectedScraper?.SupportsRescrape == true || SelectedScraper?.SupportsDeadThumbnailCheck == true || SelectedScraper?.SupportsDeleteErrors == true)
+@if (SelectedScraper is IEpornerScraper eporner && !string.IsNullOrEmpty(eporner.PipelineStep))
 {
-    <div class="scraper-maintenance">
-        <span class="maintenance-label">Pages</span>
-
-        @if (SelectedScraper?.SupportsRescrape == true)
-        {
-            <button class="btn btn-sm btn-outline-secondary" @onclick="Rescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                    title="Re-reads tags incl. soft tags, actresses, views, rating and title of ALL videos of this site from their video pages (oldest first). Ignores Start Page / Pages. Takes a day or more - can be stopped and continued later.">
-                reScrape all (pages)
-            </button>
-        }
-
-        @if (SelectedScraper?.SupportsDeadThumbnailCheck == true)
-        {
-            <button class="btn btn-sm btn-outline-secondary" @onclick="RemoveDead" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                    title="Checks the thumbnail of every video (all sites). A 404 marks the video as error. Deletes nothing.">
-                Check dead thumbnails
-            </button>
-        }
-
-        @if (SelectedScraper?.SupportsDeleteErrors == true)
-        {
-            <button class="btn btn-sm btn-outline-danger" @onclick="DeleteErrorItems" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                    title="Re-checks every video marked as error (all sites) live. Deletes only videos whose page is gone (404). Working videos are unmarked, unclear ones are kept.">
-                Delete items with errors
-            </button>
-        }
-    </div>
+    <div class="pipeline-step"><i class="icon-list-checks"></i> @eporner.PipelineStep</div>
 }
+
+<details class="scraper-advanced">
+    <summary>Advanced - single steps</summary>
+
+    <div class="scraper">
+        <div class="pe-2">
+            <label for="startPage">Start Page:</label>
+            <InputNumber @bind-Value="startPage" id="startPage" class="form-control input-width-small page-number-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                         title="First listing page to scan for new videos (1 = newest)" />
+        </div>
+        <div class="pe-2">
+            <label for="count">Pages:</label>
+            <InputNumber @bind-Value="count" id="count" class="form-control input-width-small page-number-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                         title="Number of listing pages to scan (-1 = all pages)" />
+        </div>
+        <div class="pe-2">
+            <button class="btn btn-outline-primary" @onclick="Scrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                    title="Old way: scans the listing pages above for new videos. The listing is not sorted by date, so new videos can be missed - prefer 'Scrape'.">Scrape listing pages</button>
+        </div>
+    </div>
+
+    @if (SelectedScraper is IEpornerScraper)
+    {
+        <div class="scraper-maintenance">
+            <span class="maintenance-label">API</span>
+
+            <label for="apiDays" class="api-days-label" title="How far back 'Scrape new' looks. 0 = since the last API scan (first run: 30 days)">Days back</label>
+            <InputNumber @bind-Value="apiDaysBack" id="apiDays" class="form-control api-days-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                         title="How far back 'Scrape new' looks. 0 = since the last API scan (first run: 30 days)" />
+
+            <button class="btn btn-sm btn-outline-primary" @onclick="ApiScrapeNew" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                    title="Only step 1 of 'Scrape': finds new VR 4K videos via the API and loads their details.">
+                Scrape new
+            </button>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="ApiStatusSync" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                    title="Checks ALL videos via the API (100 per request). Removes a video only if the API reports it removed AND its page returns 404.">
+                Sync status
+            </button>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="ApiRescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                    title="Refreshes categories, actresses, views, rating, title, duration and fps of ALL videos via the API. Soft tags/resolution/bitrate need the page - use Full refresh.">
+                reScrape all (API)
+            </button>
+        </div>
+    }
+
+    @if (SelectedScraper?.SupportsRescrape == true || SelectedScraper?.SupportsDeadThumbnailCheck == true || SelectedScraper?.SupportsDeleteErrors == true)
+    {
+        <div class="scraper-maintenance">
+            <span class="maintenance-label">Pages</span>
+
+            @if (SelectedScraper?.SupportsRescrape == true)
+            {
+                <button class="btn btn-sm btn-outline-secondary" @onclick="Rescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                        title="Re-reads tags incl. soft tags, actresses, views, rating, title, resolution and bitrate of ALL videos from their video pages (oldest first). Takes a day or more.">
+                    reScrape all (pages)
+                </button>
+            }
+
+            @if (SelectedScraper?.SupportsDeadThumbnailCheck == true)
+            {
+                <button class="btn btn-sm btn-outline-secondary" @onclick="RemoveDead" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                        title="Checks the thumbnail of every video. A 404 marks the video as error. Deletes nothing.">
+                    Check dead thumbnails
+                </button>
+            }
+
+            @if (SelectedScraper?.SupportsDeleteErrors == true)
+            {
+                <button class="btn btn-sm btn-outline-danger" @onclick="DeleteErrorItems" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                        title="Re-checks every video marked as error live. Removes only videos whose page is gone (404); in duplicate groups they are kept as 'removed online'.">
+                    Delete items with errors
+                </button>
+            }
+        </div>
+    }
+    <p class="advanced-hint">Thumbnail fingerprints and actress directory have their own controls on the Duplicates and Enrichment pages.</p>
+</details>
 
 @if (scrapingStatus != string.Empty)
 {
@@ -174,6 +240,16 @@
         timer = new Timer(UpdateScrapingStatus, null, TimeSpan.Zero, TimeSpan.FromSeconds(2));
     }
 
+    protected override async Task OnInitializedAsync()
+    {
+        // Pausierten Full refresh am Knopf anzeigen
+        if (SelectedScraper is IEpornerScraper eporner)
+        {
+            var state = await eporner.GetFullRefreshState();
+            _frPausedStep = state.PausedStartedUtc != null ? state.PausedStep : 0;
+        }
+    }
+
     private void Scrape(MouseEventArgs e)
     {
         if (SelectedScraper == null) return;
@@ -223,6 +299,65 @@
     }
 
     private int apiDaysBack = 0;
+    private vrScraper.Scrapers.FullRefreshState? _fr;
+    private int _frPausedStep;
+    private double? _stopAfterHours;
+
+    // Sekunden pro Einheit bei der aktuellen Bremse (1,5 s pro Anfrage an www.eporner.com)
+    private const double SecondsPerCatalogPage = 2.5, SecondsPerMissingVideo = 1.8, CatalogPagesWithVr = 3400, MissingShare = 0.25;
+
+    private void MainScrape(MouseEventArgs e)
+    {
+        if (SelectedScraper == null) return;
+        SelectedScraper.IsScheduledScraping = false;
+        if (SelectedScraper is IEpornerScraper eporner)
+            eporner.StartScrapePipeline();
+        else
+            SelectedScraper.StartScraping(startPage, count);
+        scrapingStatus = "Starting...";
+        StartStatusUpdates();
+    }
+
+    private async Task PrepareFullRefresh(MouseEventArgs e)
+    {
+        if (SelectedScraper is not IEpornerScraper eporner) return;
+        _fr = await eporner.GetFullRefreshState();
+        _frPausedStep = _fr.PausedStartedUtc != null ? _fr.PausedStep : 0;
+    }
+
+    private string StepClass(int step) => _fr?.PausedStartedUtc != null && step < _fr.PausedStep ? "frw-done" : "";
+
+    private TimeSpan EstimateCatalog() => _fr == null || (_fr.PausedStartedUtc != null && _fr.PausedStep > 2) ? TimeSpan.Zero
+        : TimeSpan.FromSeconds(Math.Max(200, CatalogPagesWithVr - _fr.CatalogPage + 100) * SecondsPerCatalogPage);
+
+    private TimeSpan EstimateMissing()
+    {
+        if (_fr == null || (_fr.PausedStartedUtc != null && _fr.PausedStep > 3)) return TimeSpan.Zero;
+        var missing = _fr.PausedStartedUtc != null && _fr.PausedStep == 3 ? _fr.UnparsedVideos
+            : _fr.UnparsedVideos + (int)(_fr.VideosTotal * MissingShare / (1 - MissingShare));
+        return TimeSpan.FromSeconds(missing * SecondsPerMissingVideo);
+    }
+
+    private TimeSpan EstimateRefresh() => _fr == null || (_fr.PausedStartedUtc != null && _fr.PausedStep > 5) ? TimeSpan.Zero
+        : TimeSpan.FromSeconds(_fr.VideosRemaining * vrScraper.Scrapers.EpornerScraper.FullRefreshSecondsPerVideo);
+
+    private TimeSpan EstimateTotal() => EstimateCatalog() + EstimateMissing() + EstimateRefresh() + TimeSpan.FromHours(1);
+
+    private void StartFullRefresh(bool startOver)
+    {
+        if (SelectedScraper is not IEpornerScraper eporner) return;
+        _fr = null;
+        _frPausedStep = 0;
+        eporner.IsScheduledScraping = false;
+        eporner.StartFullRefresh(startOver, _stopAfterHours is > 0 ? _stopAfterHours : null);
+        scrapingStatus = "Starting...";
+        StartStatusUpdates();
+    }
+
+    private static string FormatHours(TimeSpan d) =>
+        d == TimeSpan.Zero ? "done" :
+        d.TotalHours >= 24 ? $"about {d.TotalHours:F0} hours ({d.TotalDays:F1} days)" :
+        d.TotalHours >= 1 ? $"about {d.TotalHours:F0} hours" : $"about {Math.Max(1, d.TotalMinutes):F0} minutes";
 
     private void ApiScrapeNew(MouseEventArgs e)
     {

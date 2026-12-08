@@ -117,9 +117,25 @@ namespace vrScraper.Scrapers
           var maxPagesSetting = await settingService.GetSetting($"Site:{site}:AutoScrapeMaxPages");
           int maxPages = (maxPagesSetting != null && int.TryParse(maxPagesSetting.Value, out int mp)) ? mp : 50;
 
-          _logger.LogInformation("Starting auto-scrape for {Site} with max {MaxPages} pages (configured {Configured} {Tz})", site, maxPages, siteScheduledLocal, tz.Id);
+          if (scraper.ScrapingInProgress)
+          {
+            // z. B. ein laufender Full refresh - nicht abwarten und vor allem nicht per Timeout stoppen
+            _logger.LogInformation("Site {Site} skipped: another operation is running", site);
+            continue;
+          }
+
           scraper.IsScheduledScraping = true;
-          scraper.StartScraping(1, maxPages);
+          if (scraper is IEpornerScraper eporner)
+          {
+            // Eporner: komplette Scrape-Pipeline (API-Discovery ist lueckenlos, Listen-Seiten sind nicht nach Datum sortiert)
+            _logger.LogInformation("Starting scrape pipeline for {Site} (configured {Configured} {Tz})", site, siteScheduledLocal, tz.Id);
+            eporner.StartScrapePipeline();
+          }
+          else
+          {
+            _logger.LogInformation("Starting auto-scrape for {Site} with max {MaxPages} pages (configured {Configured} {Tz})", site, maxPages, siteScheduledLocal, tz.Id);
+            scraper.StartScraping(1, maxPages);
+          }
           anyRan = true;
 
           var timeoutUtc = DateTime.UtcNow.AddHours(3);

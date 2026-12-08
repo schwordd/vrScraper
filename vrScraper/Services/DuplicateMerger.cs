@@ -288,9 +288,10 @@ namespace vrScraper.Services
     public enum RemovedOnlineResult { Deleted, KeptAsTombstone }
 
     /// <summary>
-    /// The site removed a video. Without a duplicate group it is deleted. Inside a group it stays as tombstone
-    /// (title, tags and actresses remain part of the combined video) - and if it was the kept video, the best
-    /// live copy takes its place first.
+    /// The site removed a video. It is only deleted when nothing of the user hangs on it: no duplicate group and
+    /// no personal data (liked/disliked, played, rated, playback history, engagement, in a tab list).
+    /// Otherwise it stays as invisible tombstone - inside a group title, tags and actresses remain part of the
+    /// combined video, and if it was the kept video, the best live copy takes its place first.
     /// </summary>
     public static async Task<RemovedOnlineResult> HandleRemovedOnlineAsync(VrScraperContext context, long videoId)
     {
@@ -298,7 +299,7 @@ namespace vrScraper.Services
       if (video == null) return RemovedOnlineResult.Deleted;
 
       var hasCopies = await context.VideoItems.AnyAsync(v => v.DuplicateOfId == videoId);
-      if (video.DuplicateOfId == null && !hasCopies)
+      if (video.DuplicateOfId == null && !hasCopies && !await HasPersonalDataAsync(context, video))
       {
         // Verknuepfungen (Tags, Stars, Hashes, Engagement) loeschen per Cascade mit
         await context.VideoItems.Where(v => v.Id == videoId).ExecuteDeleteAsync();
@@ -312,6 +313,28 @@ namespace vrScraper.Services
       await context.VideoItems.Where(v => v.Id == videoId)
         .ExecuteUpdateAsync(s => s.SetProperty(v => v.RemovedOnlineUtc, now));
       return RemovedOnlineResult.KeptAsTombstone;
+    }
+
+    /// <summary>True when the user ever interacted with the video - such a video must never be deleted automatically.</summary>
+    public static async Task<bool> HasPersonalDataAsync(VrScraperContext context, DbVideoItem video)
+    {
+      if (video.Liked || video.Disliked || video.PlayCount > 0 || video.LocalRating.HasValue || video.LastPlayedUtc.HasValue)
+        return true;
+      if (await context.PlaybackEvents.AnyAsync(e => e.VideoId == video.Id))
+        return true;
+      if (await context.VideoEngagements.AnyAsync(e => e.VideoId == video.Id))
+        return true;
+
+      var id = video.Id.ToString();
+      var tabs = await context.Tabs.AsNoTracking().Select(t => new { t.VideoWhitelist, t.VideoBlacklist }).ToListAsync();
+      return tabs.Any(t => ContainsId(t.VideoWhitelist) || ContainsId(t.VideoBlacklist));
+
+      bool ContainsId(string? json)
+      {
+        if (string.IsNullOrEmpty(json) || !json.Contains(id)) return false;
+        try { return JsonSerializer.Deserialize<List<string>>(json)?.Contains(id) == true; }
+        catch (JsonException) { return false; }
+      }
     }
 
     private static async Task ReplaceInTabsAsync(VrScraperContext context, HashSet<long> fromIds, long toId)

@@ -315,3 +315,109 @@ h4 {
         gap: 8px;
     }
 }
+/* ---------------- Main actions (pipeline) ---------------- */
+.scraper-main {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 0 0 12px 0;
+}
+
+.scraper-main .btn {
+    padding: 8px 16px;
+    border-radius: var(--radius-md);
+    font-size: 14px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pipeline-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-primary-hover, #b45309);
+    margin-bottom: 8px;
+}
+
+.full-refresh-warning {
+    border: 1px solid var(--color-danger, #dc2626);
+    background: rgba(220, 38, 38, 0.06);
+    border-radius: var(--radius-lg, 8px);
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    font-size: 13.5px;
+}
+
+.frw-title {
+    font-weight: 700;
+    color: var(--color-danger, #dc2626);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+
+.full-refresh-warning p {
+    margin: 0 0 6px;
+}
+
+.frw-muted {
+    color: var(--color-text-secondary, #475569);
+    font-size: 12.5px;
+}
+
+.frw-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+/* ---------------- Advanced (collapsed) ---------------- */
+.scraper-advanced {
+    border-top: 1px solid var(--color-border);
+    padding-top: 10px;
+    margin-bottom: 24px;
+}
+
+.scraper-advanced > summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--color-text-muted);
+    margin-bottom: 12px;
+}
+
+.advanced-hint {
+    font-size: 12px;
+    color: var(--color-text-muted);
+    margin: 8px 0 0;
+}
+
+.frw-steps {
+    margin: 4px 0 8px;
+    padding-left: 18px;
+    font-size: 13px;
+}
+
+.frw-steps .frw-done {
+    color: var(--color-text-muted);
+    text-decoration: line-through;
+}
+
+.frw-hours {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    margin-top: 6px;
+}
+
+.frw-hours-input {
+    width: 80px;
+}
