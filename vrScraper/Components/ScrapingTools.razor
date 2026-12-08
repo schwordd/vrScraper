@@ -189,21 +189,22 @@
                 </div>
                 <p class="status-text mb-0">@scrapingStatus</p>
 
-                @if (!string.IsNullOrEmpty(SelectedScraper?.CurrentVideoThumbnail) && !string.IsNullOrEmpty(SelectedScraper?.CurrentVideoTitle))
+                @{
+                    var recent = SelectedScraper?.RecentVideos ?? [];
+                }
+                @if (recent.Count > 0)
                 {
-                    <div class="current-video-preview mt-3">
-                        <div class="d-flex align-items-center">
-                            <div class="thumbnail-container me-3">
-                                <img src="@GetSafeThumbnailUrl(SelectedScraper.CurrentVideoThumbnail)"
-                                     alt="@SelectedScraper.CurrentVideoTitle"
-                                     class="thumbnail-preview"
-                                     @onerror="HandleThumbnailError" />
+                    <div class="recent-strip mt-3">
+                        @* Neueste links; @key haelt bereits geladene Bilder im DOM, nur neue werden nachgeladen *@
+                        @foreach (var v in recent.Reverse())
+                        {
+                            <div class="recent-tile" @key="v" title="@v.Title">
+                                <img src="@GetSafeThumbnailUrl(v.Thumbnail)" alt="" loading="eager" @onerror="HandleThumbnailError" />
                             </div>
-                            <div class="video-info">
-                                <div class="video-title">@SelectedScraper.CurrentVideoTitle</div>
-                                <div class="video-status">Currently processing...</div>
-                            </div>
-                        </div>
+                        }
+                    </div>
+                    <div class="recent-caption" title="@recent[^1].Title">
+                        <span class="video-status">Processing:</span> @recent[^1].Title
                     </div>
                 }
 

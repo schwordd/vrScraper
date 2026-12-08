@@ -17,6 +17,10 @@ namespace vrScraper.Scrapers.Interfaces
     string ScrapingStatus { get; }
     string? CurrentVideoThumbnail { get; }
     string? CurrentVideoTitle { get; }
+    /// <summary>Last processed videos, newest last. Scrapers without history show only the current video.</summary>
+    IReadOnlyList<RecentVideo> RecentVideos =>
+      string.IsNullOrEmpty(CurrentVideoThumbnail) || string.IsNullOrEmpty(CurrentVideoTitle)
+        ? [] : [new RecentVideo(CurrentVideoThumbnail!, CurrentVideoTitle!)];
     bool IsScheduledScraping { get; set; }
 
     bool SupportsRescrape { get; }
@@ -26,4 +30,7 @@ namespace vrScraper.Scrapers.Interfaces
     Task StartDeadThumbnailCheck();
     Task StartDeleteErrors();
   }
+
+  /// <summary>A processed video for the progress strip.</summary>
+  public record RecentVideo(string Thumbnail, string Title);
 }

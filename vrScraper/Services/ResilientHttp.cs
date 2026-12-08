@@ -24,7 +24,7 @@ namespace vrScraper.Services
     };
 
     /// <summary>Default gap between requests to www.eporner.com (setting <see cref="EpornerIntervalSettingKey"/>).</summary>
-    public const int DefaultEpornerIntervalMs = 2000;
+    public const int DefaultEpornerIntervalMs = 500; // VPN-Test 2026-12-08: bis 0,25 s ohne Sperre und Qualitaetsverlust, 0,5 s = doppelter Abstand
     public const string EpornerIntervalSettingKey = "Site:eporner.com:RequestIntervalMs";
 
     /// <summary>Changes the gap for a host at runtime (from the settings) - applies to the next request.</summary>

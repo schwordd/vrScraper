@@ -141,7 +141,7 @@
                        value="@_requestGapSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)" @onchange="OnRequestGapChanged" />
                 <span>seconds</span>
             </div>
-            <small class="tuning-hint">Applies to all scrapes immediately. Too fast gets this IP blocked for a while (default 2).</small>
+            <small class="tuning-hint">Applies to all scrapes immediately. Too fast gets this IP blocked for a while (default 0.5 - tested without block down to 0.25).</small>
 
             <label for="priorVotes">Rating weight</label>
             <div class="tuning-input">

@@ -50,7 +50,35 @@ namespace vrScraper.Scrapers
     private bool _scrapingInprogress = false;
     private string _scrapingStatus = string.Empty;
     private string? _currentVideoThumbnail = null;
-    private string? _currentVideoTitle = null;
+    private string? _currentVideoTitleValue = null;
+
+    /// <summary>
+    /// Title of the video in work. Setting it (always right after the thumbnail) also records the video for the
+    /// progress strip - the UI polls every 2 s and would otherwise skip most videos at high speed.
+    /// </summary>
+    private string? _currentVideoTitle
+    {
+      get => _currentVideoTitleValue;
+      set
+      {
+        _currentVideoTitleValue = value;
+        if (value == null || string.IsNullOrEmpty(_currentVideoThumbnail)) return;
+        lock (_recentVideos)
+        {
+          _recentVideos.Enqueue(new RecentVideo(_currentVideoThumbnail, value));
+          while (_recentVideos.Count > RecentVideosMax) _recentVideos.Dequeue();
+        }
+      }
+    }
+
+    private const int RecentVideosMax = 8;
+    private readonly Queue<RecentVideo> _recentVideos = new();
+
+    /// <summary>Last processed videos, newest last (for the progress strip on the home page).</summary>
+    public IReadOnlyList<RecentVideo> RecentVideos
+    {
+      get { lock (_recentVideos) return _recentVideos.ToList(); }
+    }
     private static readonly string[] separator = ["\r\n", "\r", "\n"];
     private CancellationTokenSource? _cancellationTokenSource;
 
@@ -76,6 +104,7 @@ namespace vrScraper.Scrapers
         _cancellationTokenSource.Dispose();
       }
       _cancellationTokenSource = new CancellationTokenSource();
+      lock (_recentVideos) _recentVideos.Clear();
     }
 
     public void StartScraping(int start, int count)

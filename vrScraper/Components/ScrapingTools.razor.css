@@ -421,3 +421,39 @@ h4 {
 .frw-hours-input {
     width: 80px;
 }
+
+/* ---------------- Progress strip (last processed videos) ---------------- */
+.recent-strip {
+    display: flex;
+    gap: 6px;
+    overflow: hidden;
+}
+
+.recent-tile {
+    flex: 0 0 auto;
+    width: 120px;
+    aspect-ratio: 2 / 1;
+    border-radius: var(--radius-sm, 4px);
+    overflow: hidden;
+    background: var(--color-border, #e2e8f0);
+}
+
+.recent-tile:first-child {
+    outline: 2px solid var(--color-primary, #d97706);
+    outline-offset: -2px;
+}
+
+.recent-tile img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.recent-caption {
+    margin-top: 6px;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
