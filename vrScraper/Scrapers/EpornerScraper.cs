@@ -1112,12 +1112,19 @@ namespace vrScraper.Scrapers
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
 
+      var registry = serviceProvider.GetRequiredService<IScraperRegistry>();
+
       var errorItems = await context.VideoItems
           .Where(v => v.ErrorCount > 0)
           .ToListAsync(cancellationToken);
 
       var totalCount = errorItems.Count;
-      var currentCount = 0;
+      int currentCount = 0, deadCount = 0, aliveCount = 0, unknownCount = 0, consecutiveUnknown = 0;
+      var aborted = false;
+
+      using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+      httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36");
 
       foreach (var item in errorItems)
       {
@@ -1125,21 +1132,117 @@ namespace vrScraper.Scrapers
           break;
 
         currentCount++;
-        this._scrapingStatus = $"Deleting items with errors: {currentCount}/{totalCount}";
-        context.VideoItems.Remove(item);
+        this._currentVideoThumbnail = item.Thumbnail;
+        this._currentVideoTitle = item.Title;
+        this._scrapingStatus = $"Verifying error items: {currentCount}/{totalCount} - Ok: {aliveCount}, Dead: {deadCount}, Errors: {unknownCount}";
 
-        if (currentCount % 100 == 0)
+        var availability = await CheckVideoAvailability(httpClient, registry, item, cancellationToken);
+        switch (availability)
         {
-          await context.SaveChangesAsync(cancellationToken);
+          case VideoAvailability.Dead:
+            deadCount++;
+            consecutiveUnknown = 0;
+            context.VideoItems.Remove(item);
+            break;
+          case VideoAvailability.Alive:
+            // Video funktioniert wieder - Fehlerzaehler zuruecksetzen statt loeschen
+            aliveCount++;
+            consecutiveUnknown = 0;
+            item.ErrorCount = 0;
+            break;
+          default:
+            // Nicht eindeutig (Timeout, 403/429/5xx, Exception) - behalten
+            unknownCount++;
+            consecutiveUnknown++;
+            break;
         }
+
+        if (consecutiveUnknown >= 5)
+        {
+          // Vermutlich Rate-Limit/Sperre oder Netzproblem - lieber abbrechen als weiter raten
+          logger.LogWarning("Aborting error item verification after {Count} consecutive inconclusive checks", consecutiveUnknown);
+          aborted = true;
+          break;
+        }
+
+        if (currentCount % 20 == 0)
+          await context.SaveChangesAsync(cancellationToken);
+
+        await Task.Delay(1500, cancellationToken);
       }
 
       cancellationToken.ThrowIfCancellationRequested();
       await context.SaveChangesAsync(cancellationToken);
-      logger.LogInformation($"Deleted {totalCount} items with errors");
+      logger.LogInformation("Error item verification finished: {Checked}/{Total} checked, {Dead} deleted, {Alive} reset, {Unknown} kept (inconclusive){Aborted}",
+        currentCount, totalCount, deadCount, aliveCount, unknownCount, aborted ? ", ABORTED" : "");
 
-      this._scrapingStatus = $"✓ Successfully deleted {totalCount} items with errors";
+      this._scrapingStatus = aborted
+        ? $"⚠ Aborted after {consecutiveUnknown} inconclusive checks (rate limit?) - Ok: {aliveCount}, Dead: {deadCount}, Errors: {unknownCount}"
+        : $"✓ Finished verifying {totalCount} error items - Ok: {aliveCount}, Dead: {deadCount}, Errors: {unknownCount}";
       await Task.Delay(5000, cancellationToken);
+    }
+
+    private enum VideoAvailability
+    {
+      Alive,
+      Dead,
+      Unknown
+    }
+
+    // Zweistufige Pruefung vor dem Loeschen:
+    // 1. Videoseite per HTTP abrufen: 404/410 = eindeutig tot, andere Fehler = unklar.
+    // 2. Seite erreichbar: ueber den Scraper der jeweiligen Site eine Quelle aufloesen.
+    //    Quelle gefunden = lebt, keine Quelle = tot, Exception = unklar.
+    private async Task<VideoAvailability> CheckVideoAvailability(HttpClient httpClient, IScraperRegistry registry, DbVideoItem item, CancellationToken cancellationToken)
+    {
+      if (string.IsNullOrEmpty(item.Link))
+        return VideoAvailability.Unknown;
+
+      var scraper = registry.GetScraperForSite(item.Site);
+      if (scraper == null)
+        return VideoAvailability.Unknown;
+
+      try
+      {
+        using var response = await httpClient.GetAsync(item.Link, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
+        {
+          logger.LogInformation("Verify {Id}: page returned {Status} -> dead", item.Id, (int)response.StatusCode);
+          return VideoAvailability.Dead;
+        }
+        if (!response.IsSuccessStatusCode)
+        {
+          logger.LogWarning("Verify {Id}: page returned {Status} -> inconclusive, keeping", item.Id, (int)response.StatusCode);
+          return VideoAvailability.Unknown;
+        }
+      }
+      catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+      {
+        throw;
+      }
+      catch (Exception ex)
+      {
+        logger.LogWarning("Verify {Id}: page request failed ({Message}) -> inconclusive, keeping", item.Id, ex.Message);
+        return VideoAvailability.Unknown;
+      }
+
+      try
+      {
+        // Eigener Scope: GetSource schreibt teils selbst in die DB (ErrorCount)
+        using var checkScope = serviceProvider.CreateScope();
+        var checkContext = checkScope.ServiceProvider.GetRequiredService<VrScraperContext>();
+        var source = await scraper.GetSource(item, checkContext);
+        if (source != null && !string.IsNullOrEmpty(source.Src))
+          return VideoAvailability.Alive;
+
+        logger.LogInformation("Verify {Id}: page reachable but no video source -> dead", item.Id);
+        return VideoAvailability.Dead;
+      }
+      catch (Exception ex)
+      {
+        logger.LogWarning("Verify {Id}: source lookup failed ({Message}) -> inconclusive, keeping", item.Id, ex.Message);
+        return VideoAvailability.Unknown;
+      }
     }
 
     private List<VideoItem> ParseVideoItems(HtmlNodeCollection? nodes, string baseUrl)
