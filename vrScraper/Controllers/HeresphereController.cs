@@ -14,7 +14,7 @@ namespace vrScraper.Controllers
   [Route("[controller]")]
   [ApiController]
   [AllowAnonymous]
-  public class HeresphereController(ILogger<HeresphereController> logger, IScraperRegistry scraperRegistry, VrScraperContext context, IVideoService videoService, ISettingService settings, ITabFilteringService tabFilteringService) : VrScraperBaseController
+  public class HeresphereController(ILogger<HeresphereController> logger, IScraperRegistry scraperRegistry, VrScraperContext context, IVideoService videoService, ISettingService settings, ITabFilteringService tabFilteringService, IStreamSourceCache sourceCache) : VrScraperBaseController
   {
     // Post: <HeresphereController>
     [HttpPost]
@@ -109,7 +109,7 @@ namespace vrScraper.Controllers
       {
         var scraper = scraperRegistry.GetScraperForSite(foundVideo.Site);
         if (scraper == null) return NotFound();
-        source = await scraper.GetSource(foundVideo, context);
+        source = await sourceCache.GetAsync(foundVideo, scraper, context, TimeSpan.FromMinutes(2));
 
         if (source == null)
         {

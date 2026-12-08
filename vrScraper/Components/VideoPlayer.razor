@@ -6,6 +6,7 @@
 @inject IJSRuntime JSRuntime
 @inject IScraperRegistry scraperRegistry
 @inject VrScraperContext context
+@inject IStreamSourceCache sourceCache
 
 <div class="video-player-overlay @(_isVisible ? "visible" : "")" @onclick="ClosePlayer">
     <div class="video-player-container" @onclick:stopPropagation>
@@ -246,7 +247,7 @@
                 StateHasChanged();
                 return;
             }
-            _videoSource = await scraper.GetSource(foundVideo, context);
+            _videoSource = await sourceCache.GetAsync(foundVideo, scraper, context, TimeSpan.FromMinutes(10));
             if (_videoSource == null)
             {
                 _errorMessage = "Video source not available.";

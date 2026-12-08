@@ -457,11 +457,7 @@ namespace vrScraper.Scrapers
 
     private static HttpClient CreatePageClient()
     {
-      var client = new HttpClient(new HttpClientHandler
-      {
-        AllowAutoRedirect = true,
-        AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate | System.Net.DecompressionMethods.Brotli
-      })
+      var client = new HttpClient(ResilientHttp.CreateHandler())
       {
         Timeout = TimeSpan.FromSeconds(30)
       };
@@ -1096,13 +1092,7 @@ namespace vrScraper.Scrapers
       using var abortCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
       var token = abortCts.Token;
 
-      using var httpClient = new HttpClient(new HttpClientHandler
-      {
-        AllowAutoRedirect = true,
-        MaxAutomaticRedirections = 2,
-        AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate,
-        UseCookies = true
-      })
+      using var httpClient = new HttpClient(ResilientHttp.CreateHandler(maxRedirects: 2, useCookies: true))
       {
         Timeout = TimeSpan.FromSeconds(10)
       };

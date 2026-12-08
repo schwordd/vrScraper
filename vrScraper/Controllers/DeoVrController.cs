@@ -17,7 +17,7 @@ namespace vrScraper.Controllers
   [Route("[controller]")]
   [ApiController]
   [AllowAnonymous]
-  public class DeoVrController(ILogger<DeoVrController> logger, IScraperRegistry scraperRegistry, VrScraperContext context, IVideoService videoService, ISettingService settings, ITabFilteringService tabFilteringService) : VrScraperBaseController
+  public class DeoVrController(ILogger<DeoVrController> logger, IScraperRegistry scraperRegistry, VrScraperContext context, IVideoService videoService, ISettingService settings, ITabFilteringService tabFilteringService, IStreamSourceCache sourceCache) : VrScraperBaseController
   {
     // GET: <DeoVrController>
     [HttpGet]
@@ -70,7 +70,8 @@ namespace vrScraper.Controllers
       if (scraper == null) return NotFound();
 
       VideoSource? source;
-      source = await scraper.GetSource(foundVideo, context);
+      // Brille bekommt die URL direkt (kein zweiter Versuch moeglich) - daher nur sehr frische Cache-Eintraege
+      source = await sourceCache.GetAsync(foundVideo, scraper, context, TimeSpan.FromMinutes(2));
 
       if (source == null)
         return NotFound();

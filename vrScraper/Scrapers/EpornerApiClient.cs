@@ -26,10 +26,7 @@ namespace vrScraper.Scrapers
 
     private static HttpClient CreateClient()
     {
-      var client = new HttpClient(new HttpClientHandler
-      {
-        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-      })
+      var client = new HttpClient(vrScraper.Services.ResilientHttp.CreateHandler())
       {
         BaseAddress = new Uri(BaseUrl),
         Timeout = TimeSpan.FromSeconds(60)

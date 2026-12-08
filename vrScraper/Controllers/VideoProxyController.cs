@@ -23,19 +23,25 @@ namespace vrScraper.Controllers
         private readonly VrScraperContext _context;
         private readonly IVideoService _videoService;
         private readonly IHttpClientFactory _httpClientFactory;
+        private readonly IStreamSourceCache _sourceCache;
+
+        // Range-Requests, Spulen und Hover-Wiederholungen nutzen dieselbe aufgeloeste URL
+        private static readonly TimeSpan SourceMaxAge = TimeSpan.FromMinutes(10);
 
         public VideoProxyController(
             ILogger<VideoProxyController> logger,
             IScraperRegistry scraperRegistry,
             VrScraperContext context,
             IVideoService videoService,
-            IHttpClientFactory httpClientFactory)
+            IHttpClientFactory httpClientFactory,
+            IStreamSourceCache sourceCache)
         {
             _logger = logger;
             _scraperRegistry = scraperRegistry;
             _context = context;
             _videoService = videoService;
             _httpClientFactory = httpClientFactory;
+            _sourceCache = sourceCache;
         }
 
         // GET: api/VideoProxy/{videoId}
@@ -81,7 +87,8 @@ namespace vrScraper.Controllers
                     VideoSource? source;
                     try
                     {
-                        source = await scraper.GetSource(video, _context);
+                        // Versuch 1 aus dem Cache, danach frisch (die vorige URL ist gescheitert)
+                        source = await _sourceCache.GetAsync(video, scraper, _context, SourceMaxAge, forceRefresh: attempt > 1);
                     }
                     catch (Exception ex)
                     {
@@ -282,7 +289,7 @@ namespace vrScraper.Controllers
                 }
 
                 // Video-Quelle abrufen
-                var source = await scraper.GetSource(video, _context);
+                var source = await _sourceCache.GetAsync(video, scraper, _context, SourceMaxAge);
                 if (source == null)
                 {
                     _logger.LogWarning("Keine Video-Quelle für Video {VideoId} gefunden", videoId);

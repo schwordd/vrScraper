@@ -78,6 +78,10 @@ namespace vrScraper
 
       // Füge HttpClient-Factory hinzu
       builder.Services.AddHttpClient();
+      // Alle Factory-Clients (u. a. Video-Proxy): IPv4/IPv6-Fallback wie im Browser.
+      // Rest wie der bisherige Standard-Handler (keine Dekomprimierung, Cookies an, Redirects an).
+      builder.Services.ConfigureHttpClientDefaults(http =>
+        http.ConfigurePrimaryHttpMessageHandler(() => ResilientHttp.CreateHandler(decompress: false, maxRedirects: 50, useCookies: true)));
 
       builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
           .AddCookie(options =>
@@ -108,6 +112,7 @@ namespace vrScraper
 
       builder.Services.AddOpenApi();
       builder.Services.AddSingleton<IVideoService, VideoService>();
+      builder.Services.AddSingleton<IStreamSourceCache, StreamSourceCache>();
       builder.Services.AddSingleton<IEpornerScraper, EpornerScraper>();
       builder.Services.AddSingleton<IVideoScraper>(sp => sp.GetRequiredService<IEpornerScraper>());
       builder.Services.AddSingleton<IXhamsterVrScraper, XhamsterVrScraper>();
@@ -171,6 +176,20 @@ namespace vrScraper
         context.Database.ExecuteSqlRaw("PRAGMA foreign_keys = ON;");
         if (pending.Count > 0)
           Console.WriteLine("Database migrations complete.");
+
+        // WAL: readers no longer block writers (UI, API endpoints and background scrapes run concurrently).
+        // The setting is persistent in the database file. Not supported on network shares.
+        context.Database.OpenConnection();
+        try
+        {
+          using var cmd = context.Database.GetDbConnection().CreateCommand();
+          cmd.CommandText = "PRAGMA journal_mode = WAL;";
+          Console.WriteLine($"SQLite journal mode: {cmd.ExecuteScalar()}");
+        }
+        finally
+        {
+          context.Database.CloseConnection();
+        }
 
         //seeding
         DbDefaults.SeedDefaultSettings(context);
