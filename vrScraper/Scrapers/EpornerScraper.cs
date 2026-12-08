@@ -95,24 +95,44 @@ namespace vrScraper.Scrapers
       Task.Run(async () =>
       {
         var scrapeLogService = serviceProvider.GetRequiredService<IScrapeLogService>();
-        var log = await scrapeLogService.StartLog(SiteName, IsScheduledScraping ? "Scheduled" : "Manual");
+        DbScrapeLog? log = null;
         ScrapeResult? result = null;
+
+        async Task FinishLog(string status)
+        {
+          if (log == null) return;
+          try
+          {
+            await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, status);
+          }
+          catch (Exception ex)
+          {
+            logger.LogError(ex, "Could not finish scrape log {Id}", log.Id);
+          }
+        }
+
         try
         {
+          log = await scrapeLogService.StartLog(SiteName, IsScheduledScraping ? "Scheduled" : "Manual");
           logger.LogInformation("Starting ScrapeEporner task");
           result = await this.ScrapeEporner("https://www.eporner.com/cat/vr-porn", start, count, _cancellationTokenSource!.Token);
           logger.LogInformation("ScrapeEporner task completed");
-          await scrapeLogService.FinishLog(log.Id, result.Pages, result.NewVideos, result.Duplicates, result.Errors, "Completed");
+          await FinishLog("Completed");
         }
         catch (OperationCanceledException)
         {
           logger.LogInformation("Scraping process was cancelled");
-          await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, "Cancelled");
+          await FinishLog("Cancelled");
+        }
+        catch (ScrapeBlockedException ex)
+        {
+          logger.LogError("Scraping aborted, site seems to block or rate-limit us: {Message}", ex.Message);
+          await FinishLog("Blocked");
         }
         catch (Exception ex)
         {
           logger.LogError(ex, "Error during scraping process");
-          await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, "Error");
+          await FinishLog("Error");
         }
         finally
         {
@@ -267,7 +287,8 @@ namespace vrScraper.Scrapers
         this._scrapingStatus = $"Total items found : {totalList.Count} -  Processing page {index} ...";
         logger.LogInformation(this._scrapingStatus);
 
-        var foundPageItems = await ScrapeSinglePage($"{url}/{index}/");
+        // Erste Seite muss Treffer liefern - sonst sind wir gesperrt oder das Layout hat sich geaendert
+        var foundPageItems = await ScrapeSinglePage($"{url}/{index}/", isFirstPage: index == startIndex, cancellationToken);
 
         if (foundPageItems.Count > 0)
         {
@@ -281,7 +302,7 @@ namespace vrScraper.Scrapers
           break;
         }
 
-        if (pages != -1 && index > pages)
+        if (pages != -1 && index >= startIndex + pages)
         {
           logger.LogInformation($"Limit of pages ({pages}) reached. Stopping.");
           break;
@@ -364,34 +385,58 @@ namespace vrScraper.Scrapers
 
         logger.LogInformation($"Parsing details (tags and artists) of {newInsertions.Count} new videos...this will take a while");
 
+        // Etwas zuegiger als der Rescrape (neue Videos sind meist nur eine Handvoll), aber mit Backoff
+        var throttle = new AdaptiveThrottle(logger, speedFactor: 0.5, minDelayMs: 1000);
+
         for (var i = 0; i < newInsertions.Count; i++)
         {
           cancellationToken.ThrowIfCancellationRequested();
           this._scrapingStatus = $"Parse Details: {i + 1} / {newInsertions.Count}";
+          this._currentVideoThumbnail = newInsertions[i].Thumbnail;
+          this._currentVideoTitle = newInsertions[i].Title;
           logger.LogInformation(this._scrapingStatus);
 
           try
           {
-            await ParseDetails(newInsertions[i], context);
+            // Eigener Context pro Video: ein Fehlschlag hinterlaesst keinen inkonsistenten Tracker-Zustand
+            using var itemScope = serviceProvider.CreateScope();
+            var itemContext = itemScope.ServiceProvider.GetRequiredService<VrScraperContext>();
+            var itemVideo = await itemContext.VideoItems.FindAsync([newInsertions[i].Id], cancellationToken)
+                            ?? throw new InvalidOperationException($"Video {newInsertions[i].Id} vanished");
+            await ParseDetails(itemVideo, itemContext, cancellationToken);
+            throttle.RegisterSuccess();
 
             // Auto-enrich: normalize title + detect stars/tags
             if (titleNormService != null)
               await titleNormService.EnrichSingleVideo(newInsertions[i].Id, cancellationToken);
           }
+          catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+          {
+            throw;
+          }
           catch (Exception ex)
           {
             errorCount++;
-            logger.LogError(ex, "Error parsing details for VideoItem {Id}: {Title}. Skipping this video.",
-              newInsertions[i].Id, newInsertions[i].Title);
+            if (ex is VideoNotFoundException)
+              logger.LogWarning("Video {Id} '{Title}' is already gone (404)", newInsertions[i].Id, newInsertions[i].Title);
+            else
+            {
+              logger.LogError(ex, "Error parsing details for VideoItem {Id}: {Title}. Skipping this video.",
+                newInsertions[i].Id, newInsertions[i].Title);
+              throttle.RegisterError();
+            }
 
-            // Increase error count for this video in DB and memory
-            await vs.UpdateVideoErrorCount(newInsertions[i].Id);
+            // Increase error count for this video in DB and memory (not for blocks/rate limits)
+            if (ex is not ScrapeBlockedException)
+              await vs.UpdateVideoErrorCount(newInsertions[i].Id);
+
+            if (throttle.ConsecutiveErrors >= MaxConsecutiveErrors)
+              throw new ScrapeBlockedException($"{throttle.ConsecutiveErrors} consecutive errors while parsing details - aborting");
           }
 
-          await Task.Delay(100, cancellationToken);
+          if (i < newInsertions.Count - 1)
+            await throttle.WaitAsync(cancellationToken);
         }
-
-        await vs.Initialize();
 
         logger.LogInformation($"Scraping complete! Hf");
       }
@@ -406,24 +451,96 @@ namespace vrScraper.Scrapers
       return new ScrapeResult(pagesScraped, newInsertions.Count, duplicates, errorCount);
     }
 
-    private async Task<List<VideoItem>> ScrapeSinglePage(string url)
+    private const int MaxConsecutiveErrors = 8;
+
+    private static readonly HttpClient PageClient = CreatePageClient();
+
+    private static HttpClient CreatePageClient()
     {
-      var web = new HtmlWeb();
-      var doc = await web.LoadFromWebAsync(url);
-
-      var nodes = doc.DocumentNode.SelectNodes("//div[@class='mb hdy']");
-      var videoItems = ParseVideoItems(nodes, "https://www.eporner.com");
-
-      return videoItems;
+      var client = new HttpClient(new HttpClientHandler
+      {
+        AllowAutoRedirect = true,
+        AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate | System.Net.DecompressionMethods.Brotli
+      })
+      {
+        Timeout = TimeSpan.FromSeconds(30)
+      };
+      client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36");
+      client.DefaultRequestHeaders.Accept.ParseAdd("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+      client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.5");
+      return client;
     }
 
-    public async Task<(VideoPlayerSettings PlayerSettings, List<string> CategoryTags, List<string> SoftTags, List<string> Stars, AdditionalVideoDetails VideoDetails)> GetDetails(DbVideoItem item)
+    /// <summary>
+    /// Loads a page and classifies the response: 404/410 -> VideoNotFoundException,
+    /// any other non-success status or network error -> ScrapeBlockedException.
+    /// </summary>
+    private static async Task<HtmlDocument> LoadPageAsync(string url, CancellationToken cancellationToken)
     {
-      var web = new HtmlWeb();
-      if (string.IsNullOrEmpty(item.Link))
-        return (new VideoPlayerSettings(), [], [], [], new AdditionalVideoDetails());
+      HttpResponseMessage response;
+      try
+      {
+        response = await PageClient.GetAsync(url, cancellationToken);
+      }
+      catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+      {
+        throw;
+      }
+      catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+      {
+        throw new ScrapeBlockedException($"Request failed for {url}: {ex.GetBaseException().Message}");
+      }
 
-      var doc = await web.LoadFromWebAsync(item.Link);
+      using (response)
+      {
+        if (response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
+          throw new VideoNotFoundException(url, (int)response.StatusCode);
+
+        if (!response.IsSuccessStatusCode)
+          throw new ScrapeBlockedException($"HTTP {(int)response.StatusCode} for {url}");
+
+        var html = await response.Content.ReadAsStringAsync(cancellationToken);
+        var doc = new HtmlDocument();
+        doc.LoadHtml(html);
+        return doc;
+      }
+    }
+
+    private async Task<List<VideoItem>> ScrapeSinglePage(string url, bool isFirstPage, CancellationToken cancellationToken)
+    {
+      HtmlDocument doc;
+      try
+      {
+        doc = await LoadPageAsync(url, cancellationToken);
+      }
+      catch (VideoNotFoundException) when (!isFirstPage)
+      {
+        // Hinter der letzten Seite liefert Eporner 404 - regulaeres Ende
+        return [];
+      }
+      catch (VideoNotFoundException ex)
+      {
+        throw new ScrapeBlockedException($"First listing page returned HTTP {ex.StatusCode}: {url}");
+      }
+
+      var nodes = doc.DocumentNode.SelectNodes("//div[@class='mb hdy']");
+      if (nodes == null && isFirstPage)
+        throw new ScrapeBlockedException($"First listing page contains no videos (blocked or layout changed): {url}");
+
+      return ParseVideoItems(nodes, "https://www.eporner.com");
+    }
+
+    public async Task<(VideoPlayerSettings PlayerSettings, List<string> CategoryTags, List<string> SoftTags, List<string> Stars, AdditionalVideoDetails VideoDetails)> GetDetails(DbVideoItem item, CancellationToken cancellationToken = default)
+    {
+      if (string.IsNullOrEmpty(item.Link))
+        throw new ScrapeBlockedException($"Video {item.Id} has no link");
+
+      var doc = await LoadPageAsync(item.Link, cancellationToken);
+
+      // Nur eine echte Videoseite darf weiterverarbeitet werden - sonst wuerden Sperr-/Challenge-Seiten
+      // als "Video ohne Tags/Stars" interpretiert und vorhandene Daten ueberschrieben
+      if (!doc.ParsedText.Contains("EP.video.player.") && !doc.ParsedText.Contains("VideoObject"))
+        throw new ScrapeBlockedException($"Unexpected page content for video {item.Id} (no player data): {item.Link}");
 
       var lines = doc.ParsedText.Split(separator, StringSplitOptions.None).ToList(); ;
       var videoInfos = lines.Where(a => a.StartsWith("EP.video.player.")).ToList();
@@ -578,15 +695,15 @@ namespace vrScraper.Scrapers
       var b36Hash = ConvertToBase36(settings.Hash);
       var vidId = settings.Vid;
 
-      var client = new RestClient($"https://www.eporner.com");
-      var request = new RestRequest($"xhr/video/{vidId}", Method.Get);
-      request.AddParameter("hash", b36Hash);
-      request.AddParameter("domain", "www.eporner.com");
-
-      var response = await client.ExecuteAsync(request);
-      if (response.IsSuccessful && response.Content != null)
+      var url = $"https://www.eporner.com/xhr/video/{Uri.EscapeDataString(vidId ?? "")}?hash={Uri.EscapeDataString(b36Hash)}&domain=www.eporner.com";
+      using var request = new HttpRequestMessage(HttpMethod.Get, url);
+      request.Headers.Accept.Clear();
+      request.Headers.Accept.ParseAdd("application/json, text/javascript, */*; q=0.01");
+      using var response = await PageClient.SendAsync(request);
+      var content = response.IsSuccessStatusCode ? await response.Content.ReadAsStringAsync() : null;
+      if (!string.IsNullOrEmpty(content))
       {
-        var videoResponse = JsonConvert.DeserializeObject<VideoItemDetails>(response.Content);
+        var videoResponse = JsonConvert.DeserializeObject<VideoItemDetails>(content);
 
         if (videoResponse == null)
           return null;
@@ -601,8 +718,23 @@ namespace vrScraper.Scrapers
 
     public async Task<VideoSource?> GetSource(DbVideoItem video, VrScraperContext context)
     {
-      var (PlayerSettings, CategoryTags, SoftTags, Stars, VideoDetails) = await this.GetDetails(video);
-      var quality = await this.GetBestVideoQuality(video, PlayerSettings);
+      Quality? quality;
+      try
+      {
+        var (PlayerSettings, _, _, _, _) = await this.GetDetails(video);
+        quality = await this.GetBestVideoQuality(video, PlayerSettings);
+      }
+      catch (VideoNotFoundException)
+      {
+        // Video ist weg - zaehlt als Fehler (s. u.)
+        quality = null;
+      }
+      catch (ScrapeBlockedException ex)
+      {
+        // Temporaer/unklar - Video nicht als fehlerhaft markieren
+        logger.LogWarning("Could not resolve source for video {Id}: {Message}", video.Id, ex.Message);
+        return null;
+      }
 
       if (quality == null)
       {
@@ -637,58 +769,129 @@ namespace vrScraper.Scrapers
       return source;
     }
 
-    public async Task ParseDetails(DbVideoItem video, VrScraperContext context)
+    public async Task ParseDetails(DbVideoItem video, VrScraperContext context, CancellationToken cancellationToken = default)
     {
-      var (PlayerSettings, CategoryTags, SoftTags, Stars, VideoDetails) = await this.GetDetails(video);
+      // Seite zuerst laden und pruefen: wirft bei 404/Sperre, BEVOR irgendetwas geloescht wird
+      var (PlayerSettings, CategoryTags, SoftTags, Stars, VideoDetails) = await this.GetDetails(video, cancellationToken);
 
+      // Loeschen + Neuanlage atomar: schlaegt etwas fehl, bleiben die alten Verknuepfungen erhalten
+      await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+      try
+      {
+        await ApplyDetails(video, context, CategoryTags, SoftTags, Stars, VideoDetails, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+      }
+      catch
+      {
+        await transaction.RollbackAsync(CancellationToken.None);
+        DiscardPendingChanges(context);
+        throw;
+      }
+    }
+
+    // Verwirft nicht gespeicherte Aenderungen, damit ein geteilter Context (Scrape-Lauf)
+    // halb angelegte Stars/Tags nicht beim naechsten Video mitspeichert.
+    private static void DiscardPendingChanges(VrScraperContext context)
+    {
+      foreach (var entry in context.ChangeTracker.Entries().ToList())
+      {
+        switch (entry.State)
+        {
+          case EntityState.Added:
+            entry.State = EntityState.Detached;
+            break;
+          case EntityState.Modified:
+          case EntityState.Deleted:
+            entry.CurrentValues.SetValues(entry.OriginalValues);
+            entry.State = EntityState.Unchanged;
+            break;
+        }
+      }
+    }
+
+    private async Task ApplyDetails(DbVideoItem video, VrScraperContext context, List<string> CategoryTags, List<string> SoftTags,
+      List<string> Stars, AdditionalVideoDetails VideoDetails, CancellationToken cancellationToken)
+    {
       // Clean slate: remove all existing star/tag links for this video
-      var existingStarLinks = await context.VideoStars.Where(vs => vs.VideoId == video.Id).ToListAsync();
+      var existingStarLinks = await context.VideoStars.Where(vs => vs.VideoId == video.Id).ToListAsync(cancellationToken);
       context.VideoStars.RemoveRange(existingStarLinks);
-      var existingTagLinks = await context.VideoTags.Where(vt => vt.VideoId == video.Id).ToListAsync();
+      var existingTagLinks = await context.VideoTags.Where(vt => vt.VideoId == video.Id).ToListAsync(cancellationToken);
       context.VideoTags.RemoveRange(existingTagLinks);
       video.NormalizedTitle = null;
 
       // Save the deletes first so new junction entries don't conflict
-      await context.SaveChangesAsync();
+      await context.SaveChangesAsync(cancellationToken);
 
       // Re-add stars from source (use navigation property to avoid extra saves for new stars)
-      foreach (var starParsed in Stars.Distinct().ToList())
+      var linkedStars = new HashSet<DbStar>(ReferenceEqualityComparer.Instance);
+      foreach (var starParsed in Stars.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
       {
-        var star = await context.Stars.Where(s => s.Name == starParsed).FirstOrDefaultAsync();
+        var star = await context.Stars.Where(s => s.Name == starParsed).FirstOrDefaultAsync(cancellationToken);
         if (star == null)
         {
           star = new DbStar() { Name = starParsed };
           context.Stars.Add(star);
         }
 
+        if (!linkedStars.Add(star))
+          continue;
+
         context.VideoStars.Add(new DbVideoStar { Video = video, Star = star, IsAutoDetected = false });
         logger.LogInformation("Star {s} added for video {v}", star.Name, video.Id);
       }
 
-      // Re-add category tags from source
-      foreach (var tagRaw in CategoryTags.Distinct().ToList())
+      // Tags werden ERST normalisiert und DANN dedupliziert - zwei Roh-Tags, die auf denselben Tag
+      // abbilden (Synonym, Gross-/Kleinschreibung), duerfen nur eine Verknuepfung erzeugen.
+      var tagCache = new Dictionary<string, DbTag>(StringComparer.OrdinalIgnoreCase);
+      var linkedTags = new HashSet<DbTag>(ReferenceEqualityComparer.Instance);
+
+      async Task<DbTag?> FindTag(string name)
       {
-        var tagParsed = tagNorm.NormalizeTag(tagRaw);
-        var tag = await context.Tags.Where(s => s.Name.ToLower() == tagParsed.ToLower()).FirstOrDefaultAsync();
-        if (tag == null)
-        {
-          tag = new DbTag() { Name = tagParsed };
-          context.Tags.Add(tag);
-        }
+        if (tagCache.TryGetValue(name, out var cached))
+          return cached;
+        var found = await context.Tags.Where(s => s.Name.ToLower() == name.ToLower()).FirstOrDefaultAsync(cancellationToken);
+        if (found != null)
+          tagCache[name] = found;
+        return found;
+      }
+
+      DbTag CreateTag(DbTag tag)
+      {
+        context.Tags.Add(tag);
+        tagCache[tag.Name] = tag;
+        return tag;
+      }
+
+      // Re-add category tags from source
+      var categoryNames = CategoryTags
+        .Select(t => tagNorm.NormalizeTag(t))
+        .Where(t => !string.IsNullOrWhiteSpace(t))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+      foreach (var tagParsed in categoryNames)
+      {
+        var tag = await FindTag(tagParsed) ?? CreateTag(new DbTag() { Name = tagParsed });
+
+        if (!linkedTags.Add(tag))
+          continue;
 
         context.VideoTags.Add(new DbVideoTag { Video = video, Tag = tag, IsAutoDetected = false });
         logger.LogInformation("Tag {s} added for video {v}", tag.Name, video.Id);
       }
 
       // Process soft tags (vit-tag from Eporner)
-      var addedTagNames = CategoryTags.Select(t => tagNorm.NormalizeTag(t)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-      var knownStars = await context.Stars.ToListAsync();
+      var addedTagNames = categoryNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+      var knownStars = await context.Stars.ToListAsync(cancellationToken);
 
       // First pass: filter individual soft tags
       var validSoftTags = new List<string>();
-      foreach (var softTagRaw in SoftTags.Distinct().ToList())
+      foreach (var softTagParsed in SoftTags
+        .Select(t => tagNorm.NormalizeTag(t))
+        .Where(t => !string.IsNullOrWhiteSpace(t))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList())
       {
-        var softTagParsed = tagNorm.NormalizeTag(softTagRaw);
         if (addedTagNames.Contains(softTagParsed))
           continue;
         if (!Normalization.SoftTagFilter.IsValid(softTagParsed, knownStars))
@@ -714,7 +917,7 @@ namespace vrScraper.Scrapers
           continue;
         }
 
-        var tag = await context.Tags.Where(s => s.Name.ToLower() == softTagParsed.ToLower()).FirstOrDefaultAsync();
+        var tag = await FindTag(softTagParsed);
         if (tag != null && tag.ApprovalStatus == TagApprovalStatus.Denied)
         {
           logger.LogDebug("Soft tag '{Tag}' is denied, skipping for video {VideoId}", softTagParsed, video.Id);
@@ -723,10 +926,12 @@ namespace vrScraper.Scrapers
 
         if (tag == null)
         {
-          tag = new DbTag() { Name = softTagParsed, IsSoftTag = true, ApprovalStatus = TagApprovalStatus.Pending };
-          context.Tags.Add(tag);
+          tag = CreateTag(new DbTag() { Name = softTagParsed, IsSoftTag = true, ApprovalStatus = TagApprovalStatus.Pending });
           logger.LogInformation("New soft tag '{Tag}' created (pending approval)", softTagParsed);
         }
+
+        if (!linkedTags.Add(tag))
+          continue;
 
         context.VideoTags.Add(new DbVideoTag { Video = video, Tag = tag, IsAutoDetected = false });
         logger.LogInformation("Soft tag {s} added for video {v}", tag.Name, video.Id);
@@ -749,29 +954,7 @@ namespace vrScraper.Scrapers
 
       video.ParsedDetails = true;
       video.LastScrapedUtc = DateTime.UtcNow;
-      await context.SaveChangesAsync();
-    }
-
-    public async Task ParseMissingInformations()
-    {
-      using var scope = serviceProvider.CreateScope();
-      var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
-
-      var unscrapedItems = await context.VideoItems.Where(a => a.ParsedDetails == false).ToListAsync();
-      for (var i = 0; i < unscrapedItems.Count; i++)
-      {
-        var videoItem = unscrapedItems[i];
-        logger.LogInformation(message: $"Parse missing details: {i + 1} / {unscrapedItems.Count}");
-        try
-        {
-          await ParseDetails(unscrapedItems[i], context);
-        }
-        catch (Exception ex)
-        {
-          logger.LogWarning($"Error scraping VideoItem {videoItem.Id}");
-          logger.LogError(ex.ToString());
-        }
-      }
+      await context.SaveChangesAsync(cancellationToken);
     }
 
     public async Task ReparseInformations(CancellationToken cancellationToken = default)
@@ -798,12 +981,12 @@ namespace vrScraper.Scrapers
 
       var estimatedTime = TimeSpan.FromSeconds(videoIds.Count * 2.5);
       logger.LogInformation("Rescrape started for {Site}: {Count} videos, estimated ~{Est}",
-        SiteName, videoIds.Count, estimatedTime.ToString(@"hh\:mm\:ss"));
+        SiteName, videoIds.Count, FormatDuration(estimatedTime));
 
       var startTime = DateTime.UtcNow;
       var errorCount = 0;
       var successCount = 0;
-      var consecutiveErrors = 0;
+      var throttle = new AdaptiveThrottle(logger);
 
       for (var i = 0; i < videoIds.Count && !cancellationToken.IsCancellationRequested; i++)
       {
@@ -813,9 +996,7 @@ namespace vrScraper.Scrapers
         var etaSeconds = (videoIds.Count - (i + 1)) * avgTimePerItem;
         var eta = TimeSpan.FromSeconds(etaSeconds);
 
-        this._scrapingStatus = $"Reparse details: {i + 1} / {videoIds.Count} ({progress:F1}%) - ETA: {eta:hh\\:mm\\:ss} | Errors: {errorCount}, Success: {successCount}";
-
-        var success = false;
+        this._scrapingStatus = $"Reparse details: {i + 1} / {videoIds.Count} ({progress:F1}%) - ETA: {FormatDuration(eta)} | Errors: {errorCount}, Success: {successCount}";
 
         try
         {
@@ -830,68 +1011,58 @@ namespace vrScraper.Scrapers
             this._currentVideoTitle = video.Title;
             logger.LogInformation("[{Current}/{Total}] Reparsing {Id} '{Title}'", i + 1, videoIds.Count, video.Id, video.Title);
 
-            await ParseDetails(video, itemContext);
+            await ParseDetails(video, itemContext, cancellationToken);
 
             // Auto-enrich: normalize title + detect stars/tags
             if (titleNormService != null)
               await titleNormService.EnrichSingleVideo(video.Id, cancellationToken);
 
-            success = true;
             successCount++;
-            consecutiveErrors = 0;
+            throttle.RegisterSuccess();
           }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+          break;
+        }
+        catch (VideoNotFoundException)
+        {
+          // Video ist weg: als Fehler markieren (fuer "Delete Items With Errors"), aber kein Grund zu bremsen
+          logger.LogWarning("[{Current}/{Total}] Video {Id} is gone (404)", i + 1, videoIds.Count, videoIds[i]);
+          errorCount++;
+          await vs.UpdateVideoErrorCount(videoIds[i]);
         }
         catch (Exception ex)
         {
           logger.LogError(ex, "[{Current}/{Total}] ERROR reparsing video {Id}", i + 1, videoIds.Count, videoIds[i]);
           errorCount++;
-          consecutiveErrors++;
-          await vs.UpdateVideoErrorCount(videoIds[i]);
+          throttle.RegisterError();
+          // Sperre/Rate-Limit sagt nichts ueber das Video aus - nur echte Fehler markieren
+          if (ex is not ScrapeBlockedException)
+            await vs.UpdateVideoErrorCount(videoIds[i]);
+
+          if (throttle.ConsecutiveErrors >= MaxConsecutiveErrors)
+          {
+            logger.LogError("Rescrape aborted after {Count} consecutive errors - site seems to block us", throttle.ConsecutiveErrors);
+            this._scrapingStatus = $"⚠ Rescrape aborted after {throttle.ConsecutiveErrors} consecutive errors (blocked?) at {i + 1} / {videoIds.Count}";
+            await Task.Delay(5000, CancellationToken.None);
+            break;
+          }
         }
 
-        var delay = CalculateAdaptiveDelay(i, consecutiveErrors, success, DateTime.UtcNow.Hour);
-        await Task.Delay(delay, cancellationToken);
+        await throttle.WaitAsync(cancellationToken);
       }
 
       var totalDuration = DateTime.UtcNow - startTime;
       logger.LogInformation("Rescrape finished for {Site}: {Success}/{Total} success, {Errors} errors, duration {Duration}",
-        SiteName, successCount, videoIds.Count, errorCount, totalDuration.ToString(@"hh\:mm\:ss"));
+        SiteName, successCount, videoIds.Count, errorCount, FormatDuration(totalDuration));
     }
 
-    /// <summary>
-    /// Calculates adaptive delay with defensive rate limiting to prevent blocks
-    /// </summary>
-    private int CalculateAdaptiveDelay(int itemIndex, int consecutiveErrors, bool lastSuccess, int currentHour)
-    {
-      // Base delay: 3-7 seconds (much more defensive than 100ms)
-      // Time-based base delay to avoid rate limiting
-      int baseDelay;
-      if (currentHour >= 22 || currentHour < 6)
-        baseDelay = 2000;   // Night: 2s — less site traffic
-      else if (currentHour >= 9 && currentHour <= 17)
-        baseDelay = 5000;   // Peak: 5s — most defensive
-      else
-        baseDelay = 3000;   // Transition: 3s
-
-      // Exponential backoff on consecutive errors (rate-limit detection)
-      if (consecutiveErrors > 0)
-      {
-        var errorMultiplier = Math.Pow(2, Math.Min(consecutiveErrors, 6));
-        baseDelay = (int)(baseDelay * errorMultiplier);
-        logger.LogWarning("Consecutive errors: {Count}, delay increased to {Delay}ms", consecutiveErrors, baseDelay);
-      }
-
-      // Progressive slowdown every 200 items (+5%)
-      var progressiveMultiplier = 1.0 + (itemIndex / 200) * 0.05;
-      baseDelay = (int)(baseDelay * progressiveMultiplier);
-
-      // Random jitter ±25% for human-like behavior
-      var jitter = Random.Shared.Next(-25, 26) / 100.0;
-      var finalDelay = (int)(baseDelay * (1 + jitter));
-
-      // Bounds: min 1.5s, max 5min
-      return Math.Max(1500, Math.Min(finalDelay, 300000));
-    }
+    // "hh:mm:ss" verschluckt ganze Tage (30 h -> "06:00:00") - daher Tage explizit voranstellen
+    private static string FormatDuration(TimeSpan duration)
+      => duration.TotalDays >= 1
+        ? $"{(int)duration.TotalDays}d {duration:hh\\:mm\\:ss}"
+        : duration.ToString(@"hh\:mm\:ss");
 
     public async Task RemoveDeadByPicture(CancellationToken cancellationToken = default)
     {
@@ -901,6 +1072,7 @@ namespace vrScraper.Scrapers
       var items = await context.VideoItems
           .OrderByDescending(a => a.Id)
           .ToListAsync(cancellationToken);
+      var itemsById = items.ToDictionary(i => i.Id);
 
       var totalCount = items.Count;
       var processedCount = 0;
@@ -908,7 +1080,22 @@ namespace vrScraper.Scrapers
       var deadCount = 0;
       var errorCount = 0;
 
-      // Optimierte HttpClient-Konfiguration mit längerem Timeout
+      // Ergebnisse der Worker - der DbContext wird nur hier im Hauptloop angefasst (nicht thread-safe)
+      var deadIds = new System.Collections.Concurrent.ConcurrentQueue<long>();
+      var pendingDead = 0;
+
+      // Tempo: 3 parallel, Starts 500 ms versetzt. Bei 429/503 verdoppelt sich der Abstand (max. 30 s),
+      // bei Erfolg geht er langsam zurueck. Nach zu vielen Drosselungen in Folge wird abgebrochen.
+      const int baseStaggerMs = 500;
+      const int maxStaggerMs = 30_000;
+      const int maxConsecutiveThrottled = 15;
+      var staggerMs = baseStaggerMs;
+      var consecutiveThrottled = 0;
+      var aborted = false;
+
+      using var abortCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+      var token = abortCts.Token;
+
       using var httpClient = new HttpClient(new HttpClientHandler
       {
         AllowAutoRedirect = true,
@@ -917,137 +1104,138 @@ namespace vrScraper.Scrapers
         UseCookies = true
       })
       {
-        Timeout = TimeSpan.FromSeconds(5) // Moderater Timeout
+        Timeout = TimeSpan.FromSeconds(10)
       };
 
       // Browser-ähnliche HTTP-Header
       httpClient.DefaultRequestHeaders.Clear();
-      httpClient.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
+      httpClient.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36");
       httpClient.DefaultRequestHeaders.Add("Accept", "image/avif,image/webp,image/apng,*/*;q=0.8");
       httpClient.DefaultRequestHeaders.Add("Accept-Language", "en-US,en;q=0.5");
-      httpClient.DefaultRequestHeaders.Add("Connection", "keep-alive");
 
-      // Moderately defensive: 3 parallel connections
       var semaphore = new SemaphoreSlim(3);
       var runningTasks = new List<Task>();
 
-      foreach (var item in items)
+      async Task FlushDeadAsync(bool force, CancellationToken ct)
       {
-        // Check for cancellation before starting new tasks
-        if (cancellationToken.IsCancellationRequested) 
+        while (deadIds.TryDequeue(out var id))
         {
-          logger.LogInformation("Thumbnail check cancelled, stopping new task creation");
-          break;
+          if (itemsById.TryGetValue(id, out var deadItem))
+          {
+            deadItem.ErrorCount = (deadItem.ErrorCount ?? 0) + 1;
+            pendingDead++;
+          }
         }
-
-        try
+        if (pendingDead >= 50 || (force && pendingDead > 0))
         {
-          await semaphore.WaitAsync(cancellationToken);
+          await context.SaveChangesAsync(ct);
+          pendingDead = 0;
+        }
+      }
 
-          // Starte die Prüfung als Task und behalte Referenz
+      try
+      {
+        foreach (var item in items)
+        {
+          await semaphore.WaitAsync(token);
+          await FlushDeadAsync(false, token);
+
           var task = Task.Run(async () =>
           {
             try
             {
-              // Check cancellation at start of task
-              if (cancellationToken.IsCancellationRequested) return;
-              
-              var status = await CheckThumbnailAsync(httpClient, item, cancellationToken);
+              var status = await CheckThumbnailAsync(httpClient, item, token);
 
-              if (status == ThumbnailStatus.Success)
-                Interlocked.Increment(ref successCount);
-              else if (status == ThumbnailStatus.DeadLink)
-                Interlocked.Increment(ref deadCount);
-              else if (status == ThumbnailStatus.Timeout)
-                Interlocked.Increment(ref errorCount); // Zähle als Error in Statistik, aber kein ErrorCount am Video
-              else
-                Interlocked.Increment(ref errorCount);
+              switch (status)
+              {
+                case ThumbnailStatus.Success:
+                  Interlocked.Increment(ref successCount);
+                  Interlocked.Exchange(ref consecutiveThrottled, 0);
+                  // Abstand langsam wieder auf Normalmass
+                  Volatile.Write(ref staggerMs, Math.Max(baseStaggerMs, (int)(Volatile.Read(ref staggerMs) * 0.9)));
+                  break;
+                case ThumbnailStatus.DeadLink:
+                  Interlocked.Increment(ref deadCount);
+                  Interlocked.Exchange(ref consecutiveThrottled, 0);
+                  deadIds.Enqueue(item.Id);
+                  break;
+                case ThumbnailStatus.Throttled:
+                  Interlocked.Increment(ref errorCount);
+                  Volatile.Write(ref staggerMs, Math.Min(maxStaggerMs, Volatile.Read(ref staggerMs) * 2));
+                  if (Interlocked.Increment(ref consecutiveThrottled) >= maxConsecutiveThrottled)
+                  {
+                    aborted = true;
+                    abortCts.Cancel();
+                  }
+                  break;
+                default:
+                  Interlocked.Increment(ref errorCount);
+                  break;
+              }
 
               var count = Interlocked.Increment(ref processedCount);
-
-              // Aktualisiere den Status alle 10 Elemente
               if (count % 10 == 0 || count == totalCount)
               {
                 this._scrapingStatus = $"Checking thumbnails: {count}/{totalCount} ({(count * 100.0 / totalCount):F1}%) - Ok: {successCount}, Dead: {deadCount}, Errors: {errorCount}";
               }
-
-              // Speichere die Änderungen alle 50 Elemente
-              if (count % 50 == 0 || count == totalCount)
-              {
-                if (!cancellationToken.IsCancellationRequested)
-                {
-                  await context.SaveChangesAsync(cancellationToken);
-                  logger.LogInformation($"Progress: {count}/{totalCount} items checked - Ok: {successCount}, Dead: {deadCount}, Errors: {errorCount}");
-                }
-              }
             }
             catch (OperationCanceledException)
             {
-              // Expected when cancelled, don't log as error
-              logger.LogDebug($"Thumbnail check cancelled for video {item.Id}");
+              // Expected when cancelled
             }
             catch (Exception ex)
             {
-              if (!cancellationToken.IsCancellationRequested)
-              {
-                logger.LogError(ex, $"Error checking thumbnail for video {item.Id}");
-                Interlocked.Increment(ref errorCount);
-              }
+              logger.LogError(ex, "Error checking thumbnail for video {Id}", item.Id);
+              Interlocked.Increment(ref errorCount);
             }
             finally
             {
               semaphore.Release();
             }
-          }, cancellationToken);
+          }, CancellationToken.None);
 
           runningTasks.Add(task);
 
-          // Moderate Verzögerung zwischen Task-Starts (500ms)
-          await Task.Delay(500, cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-          semaphore.Release();
-          logger.LogInformation("Thumbnail check cancelled during task creation");
-          break;
-        }
-        catch (Exception ex)
-        {
-          semaphore.Release();
-          logger.LogError(ex, "Error starting thumbnail check task");
-        }
-      }
-
-      // Warte auf alle laufenden Tasks oder bis Cancellation
-      try
-      {
-        // Gib den Tasks maximal 10 Sekunden nach Cancellation zum Beenden
-        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
-        {
-          cts.CancelAfter(TimeSpan.FromSeconds(10));
-          await Task.WhenAll(runningTasks).ConfigureAwait(false);
+          var currentStagger = Volatile.Read(ref staggerMs);
+          if (currentStagger > baseStaggerMs * 2)
+            logger.LogWarning("Thumbnail CDN throttling us, delay between requests now {Delay}ms", currentStagger);
+          await Task.Delay(currentStagger, token);
         }
       }
       catch (OperationCanceledException)
       {
-        logger.LogInformation("Waiting for running thumbnail checks to complete after cancellation");
+        logger.LogInformation(aborted ? "Thumbnail check aborted due to throttling" : "Thumbnail check cancelled, stopping new task creation");
+      }
+
+      // Laufende Checks auslaufen lassen (die sind bei Abbruch ohnehin gecancelt)
+      try
+      {
+        await Task.WhenAll(runningTasks).WaitAsync(TimeSpan.FromSeconds(30));
       }
       catch (Exception ex)
       {
-        logger.LogError(ex, "Error waiting for thumbnail check tasks");
+        logger.LogWarning("Waiting for running thumbnail checks failed: {Message}", ex.Message);
       }
 
-      // Abschließende Speicherung nur wenn nicht cancelled
-      if (!cancellationToken.IsCancellationRequested)
+      // Immer speichern - auch bei Abbruch gehen gefundene tote Thumbnails nicht verloren
+      await FlushDeadAsync(true, CancellationToken.None);
+
+      var summary = $"Ok: {successCount}, Dead: {deadCount}, Errors: {errorCount}";
+      if (aborted)
       {
-        await context.SaveChangesAsync(cancellationToken);
-        logger.LogInformation($"Finished checking thumbnails. Summary: Total: {totalCount}, Ok: {successCount}, Dead: {deadCount}, Errors: {errorCount}");
-        this._scrapingStatus = $"✓ Finished checking {totalCount} thumbnails. Ok: {successCount}, Dead: {deadCount}, Errors: {errorCount}";
+        logger.LogWarning("Thumbnail check aborted after {Count} throttled requests in a row. Processed {Processed}/{Total}, {Summary}", maxConsecutiveThrottled, processedCount, totalCount, summary);
+        this._scrapingStatus = $"⚠ Aborted (CDN rate limit) after {processedCount}/{totalCount} - {summary}";
+        await Task.Delay(5000, CancellationToken.None);
+      }
+      else if (cancellationToken.IsCancellationRequested)
+      {
+        logger.LogInformation("Thumbnail check cancelled. Processed: {Processed}/{Total}, {Summary}", processedCount, totalCount, summary);
+        this._scrapingStatus = $"Thumbnail check stopped. Processed: {processedCount}/{totalCount} - {summary}";
       }
       else
       {
-        logger.LogInformation($"Thumbnail check cancelled. Processed: {processedCount}/{totalCount}, Ok: {successCount}, Dead: {deadCount}, Errors: {errorCount}");
-        this._scrapingStatus = $"Thumbnail check stopped. Processed: {processedCount}/{totalCount}";
+        logger.LogInformation("Finished checking thumbnails. Total: {Total}, {Summary}", totalCount, summary);
+        this._scrapingStatus = $"✓ Finished checking {totalCount} thumbnails. {summary}";
       }
     }
 
@@ -1055,54 +1243,60 @@ namespace vrScraper.Scrapers
     {
       Success,
       DeadLink,
+      Throttled,  // 429/503: CDN bremst uns - langsamer werden
       Error,
-      Timeout  // Neuer Status für Timeouts
+      Timeout
     }
 
+    // Reine Pruefung ohne Seiteneffekte - die Markierung als tot passiert im Hauptloop
     private async Task<ThumbnailStatus> CheckThumbnailAsync(HttpClient httpClient, DbVideoItem item, CancellationToken cancellationToken)
     {
+      if (string.IsNullOrEmpty(item.Thumbnail))
+        return ThumbnailStatus.Error;
+
       try
       {
-        // Verwende HEAD-Anfrage statt GET, um Bandbreite zu sparen
-        var request = new HttpRequestMessage(HttpMethod.Head, item.Thumbnail);
-        var res = await httpClient.SendAsync(request, cancellationToken);
+        // HEAD statt GET, um Bandbreite zu sparen
+        using var request = new HttpRequestMessage(HttpMethod.Head, item.Thumbnail);
+        using var res = await httpClient.SendAsync(request, cancellationToken);
 
-        if (!res.IsSuccessStatusCode)
-        {
-          if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
-          {
-            // Nur bei 404 den ErrorCount erhöhen (eindeutig totes Bild)
-            item.ErrorCount = (item.ErrorCount ?? 0) + 1;
-            logger.LogInformation($"Dead thumbnail found for video {item.Id}: {item.Title}");
-            return ThumbnailStatus.DeadLink;
-          }
-          else
-          {
-            logger.LogWarning($"HTTP {(int)res.StatusCode} for video {item.Id}: {res.StatusCode}");
-            return ThumbnailStatus.Error;
-          }
-        }
-        else
-        {
+        if (res.IsSuccessStatusCode)
           return ThumbnailStatus.Success;
+
+        switch (res.StatusCode)
+        {
+          case System.Net.HttpStatusCode.NotFound:
+            // Nur 404 zaehlt als eindeutig totes Bild
+            logger.LogInformation("Dead thumbnail found for video {Id}: {Title}", item.Id, item.Title);
+            return ThumbnailStatus.DeadLink;
+          case System.Net.HttpStatusCode.TooManyRequests:
+          case System.Net.HttpStatusCode.ServiceUnavailable:
+            logger.LogWarning("HTTP {Status} (throttled) for thumbnail of video {Id}", (int)res.StatusCode, item.Id);
+            return ThumbnailStatus.Throttled;
+          default:
+            logger.LogWarning("HTTP {Status} for thumbnail of video {Id}", (int)res.StatusCode, item.Id);
+            return ThumbnailStatus.Error;
         }
+      }
+      catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+      {
+        throw;
       }
       catch (TaskCanceledException)
       {
-        // Timeout - KEINEN ErrorCount erhöhen, könnte temporär sein
-        logger.LogDebug($"Timeout checking thumbnail for video {item.Id}: {item.Title} - No error count increase");
+        // Timeout - kein ErrorCount, koennte temporaer sein
+        logger.LogDebug("Timeout checking thumbnail for video {Id}", item.Id);
         return ThumbnailStatus.Timeout;
       }
       catch (HttpRequestException httpEx)
       {
-        // Netzwerkfehler - KEINEN ErrorCount erhöhen, könnte temporär sein
-        logger.LogWarning($"Network error for video {item.Id}: {httpEx.Message} - No error count increase");
+        // Netzwerkfehler - kein ErrorCount, koennte temporaer sein
+        logger.LogWarning("Network error for thumbnail of video {Id}: {Message}", item.Id, httpEx.Message);
         return ThumbnailStatus.Timeout;
       }
       catch (Exception ex)
       {
-        // Unerwarteter Fehler
-        logger.LogError(ex, $"Unexpected error checking video {item.Id}");
+        logger.LogError(ex, "Unexpected error checking thumbnail of video {Id}", item.Id);
         return ThumbnailStatus.Error;
       }
     }
@@ -1119,12 +1313,10 @@ namespace vrScraper.Scrapers
           .ToListAsync(cancellationToken);
 
       var totalCount = errorItems.Count;
-      int currentCount = 0, deadCount = 0, aliveCount = 0, unknownCount = 0, consecutiveUnknown = 0;
+      int currentCount = 0, deadCount = 0, aliveCount = 0, unknownCount = 0;
       var aborted = false;
-
-      using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-      httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36");
+      const int maxConsecutiveUnknown = 5;
+      var throttle = new AdaptiveThrottle(logger);
 
       foreach (var item in errorItems)
       {
@@ -1136,31 +1328,33 @@ namespace vrScraper.Scrapers
         this._currentVideoTitle = item.Title;
         this._scrapingStatus = $"Verifying error items: {currentCount}/{totalCount} - Ok: {aliveCount}, Dead: {deadCount}, Errors: {unknownCount}";
 
-        var availability = await CheckVideoAvailability(httpClient, registry, item, cancellationToken);
+        var availability = item.Site.Equals(SiteName, StringComparison.OrdinalIgnoreCase)
+          ? await CheckEpornerAvailability(item, cancellationToken)
+          : await CheckVideoAvailability(registry, item, cancellationToken);
         switch (availability)
         {
           case VideoAvailability.Dead:
             deadCount++;
-            consecutiveUnknown = 0;
+            throttle.RegisterSuccess();
             context.VideoItems.Remove(item);
             break;
           case VideoAvailability.Alive:
             // Video funktioniert wieder - Fehlerzaehler zuruecksetzen statt loeschen
             aliveCount++;
-            consecutiveUnknown = 0;
+            throttle.RegisterSuccess();
             item.ErrorCount = 0;
             break;
           default:
-            // Nicht eindeutig (Timeout, 403/429/5xx, Exception) - behalten
+            // Nicht eindeutig (Timeout, 403/429/5xx, Exception) - behalten und langsamer werden
             unknownCount++;
-            consecutiveUnknown++;
+            throttle.RegisterError();
             break;
         }
 
-        if (consecutiveUnknown >= 5)
+        if (throttle.ConsecutiveErrors >= maxConsecutiveUnknown)
         {
           // Vermutlich Rate-Limit/Sperre oder Netzproblem - lieber abbrechen als weiter raten
-          logger.LogWarning("Aborting error item verification after {Count} consecutive inconclusive checks", consecutiveUnknown);
+          logger.LogWarning("Aborting error item verification after {Count} consecutive inconclusive checks", throttle.ConsecutiveErrors);
           aborted = true;
           break;
         }
@@ -1168,16 +1362,18 @@ namespace vrScraper.Scrapers
         if (currentCount % 20 == 0)
           await context.SaveChangesAsync(cancellationToken);
 
-        await Task.Delay(1500, cancellationToken);
+        if (currentCount < totalCount)
+          await throttle.WaitAsync(cancellationToken);
       }
 
-      cancellationToken.ThrowIfCancellationRequested();
-      await context.SaveChangesAsync(cancellationToken);
+      // Auch bei Stop die bisherigen Ergebnisse speichern
+      await context.SaveChangesAsync(CancellationToken.None);
       logger.LogInformation("Error item verification finished: {Checked}/{Total} checked, {Dead} deleted, {Alive} reset, {Unknown} kept (inconclusive){Aborted}",
         currentCount, totalCount, deadCount, aliveCount, unknownCount, aborted ? ", ABORTED" : "");
+      cancellationToken.ThrowIfCancellationRequested();
 
       this._scrapingStatus = aborted
-        ? $"⚠ Aborted after {consecutiveUnknown} inconclusive checks (rate limit?) - Ok: {aliveCount}, Dead: {deadCount}, Errors: {unknownCount}"
+        ? $"⚠ Aborted after {maxConsecutiveUnknown} inconclusive checks (rate limit?) - Ok: {aliveCount}, Dead: {deadCount}, Errors: {unknownCount}"
         : $"✓ Finished verifying {totalCount} error items - Ok: {aliveCount}, Dead: {deadCount}, Errors: {unknownCount}";
       await Task.Delay(5000, cancellationToken);
     }
@@ -1189,11 +1385,41 @@ namespace vrScraper.Scrapers
       Unknown
     }
 
-    // Zweistufige Pruefung vor dem Loeschen:
+    // Eporner: Videoseite laden + Stream aufloesen (2 Requests).
+    // Nur 404/410 gilt als tot - alles andere (Sperre, Challenge, xhr-Fehler) ist unklar und wird behalten.
+    private async Task<VideoAvailability> CheckEpornerAvailability(DbVideoItem item, CancellationToken cancellationToken)
+    {
+      try
+      {
+        var (settings, _, _, _, _) = await GetDetails(item, cancellationToken);
+        var quality = await GetBestVideoQuality(item, settings);
+        if (quality != null && !string.IsNullOrEmpty(quality.Src))
+          return VideoAvailability.Alive;
+
+        logger.LogWarning("Verify {Id}: page exists but no stream could be resolved -> inconclusive, keeping", item.Id);
+        return VideoAvailability.Unknown;
+      }
+      catch (VideoNotFoundException ex)
+      {
+        logger.LogInformation("Verify {Id}: page returned {Status} -> dead", item.Id, ex.StatusCode);
+        return VideoAvailability.Dead;
+      }
+      catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+      {
+        throw;
+      }
+      catch (Exception ex)
+      {
+        logger.LogWarning("Verify {Id}: {Message} -> inconclusive, keeping", item.Id, ex.Message);
+        return VideoAvailability.Unknown;
+      }
+    }
+
+    // Andere Sites, zweistufig:
     // 1. Videoseite per HTTP abrufen: 404/410 = eindeutig tot, andere Fehler = unklar.
     // 2. Seite erreichbar: ueber den Scraper der jeweiligen Site eine Quelle aufloesen.
     //    Quelle gefunden = lebt, keine Quelle = tot, Exception = unklar.
-    private async Task<VideoAvailability> CheckVideoAvailability(HttpClient httpClient, IScraperRegistry registry, DbVideoItem item, CancellationToken cancellationToken)
+    private async Task<VideoAvailability> CheckVideoAvailability(IScraperRegistry registry, DbVideoItem item, CancellationToken cancellationToken)
     {
       if (string.IsNullOrEmpty(item.Link))
         return VideoAvailability.Unknown;
@@ -1204,7 +1430,7 @@ namespace vrScraper.Scrapers
 
       try
       {
-        using var response = await httpClient.GetAsync(item.Link, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var response = await PageClient.GetAsync(item.Link, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
         {
           logger.LogInformation("Verify {Id}: page returned {Status} -> dead", item.Id, (int)response.StatusCode);

@@ -143,7 +143,9 @@
     background: rgba(217, 119, 6, 0.1);
 }
 
-.log-status-failed {
+.log-status-failed,
+.log-status-error,
+.log-status-blocked {
     color: var(--color-danger);
     background: rgba(220, 38, 38, 0.1);
 }

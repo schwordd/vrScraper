@@ -85,24 +85,25 @@ namespace vrScraper.Scrapers
       Task.Run(async () =>
       {
         var scrapeLogService = serviceProvider.GetRequiredService<IScrapeLogService>();
-        var log = await scrapeLogService.StartLog(SiteName, IsScheduledScraping ? "Scheduled" : "Manual");
+        DbScrapeLog? log = null;
         ScrapeResult? result = null;
         try
         {
+          log = await scrapeLogService.StartLog(SiteName, IsScheduledScraping ? "Scheduled" : "Manual");
           logger.LogInformation("Starting ScrapeXhamster task");
           result = await ScrapeXhamster(start, count, _cancellationTokenSource!.Token);
           logger.LogInformation("ScrapeXhamster task completed");
-          await scrapeLogService.FinishLog(log.Id, result.Pages, result.NewVideos, result.Duplicates, result.Errors, "Completed");
+          if (log != null) await scrapeLogService.FinishLog(log.Id, result.Pages, result.NewVideos, result.Duplicates, result.Errors, "Completed");
         }
         catch (OperationCanceledException)
         {
           logger.LogInformation("xHamster scraping process was cancelled");
-          await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, "Cancelled");
+          if (log != null) await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, "Cancelled");
         }
         catch (Exception ex)
         {
           logger.LogError(ex, "Error during xHamster scraping process");
-          await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, "Error");
+          if (log != null) await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, "Error");
         }
         finally
         {

@@ -81,22 +81,23 @@ namespace vrScraper.Scrapers
       Task.Run(async () =>
       {
         var scrapeLogService = serviceProvider.GetRequiredService<IScrapeLogService>();
-        var log = await scrapeLogService.StartLog(SiteName, IsScheduledScraping ? "Scheduled" : "Manual");
+        DbScrapeLog? log = null;
         ScrapeResult? result = null;
         try
         {
+          log = await scrapeLogService.StartLog(SiteName, IsScheduledScraping ? "Scheduled" : "Manual");
           result = await ScrapeSpankBang(start, count, _cancellationTokenSource!.Token);
-          await scrapeLogService.FinishLog(log.Id, result.Pages, result.NewVideos, result.Duplicates, result.Errors, "Completed");
+          if (log != null) await scrapeLogService.FinishLog(log.Id, result.Pages, result.NewVideos, result.Duplicates, result.Errors, "Completed");
         }
         catch (OperationCanceledException)
         {
           logger.LogInformation("SpankBang scraping cancelled");
-          await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, "Cancelled");
+          if (log != null) await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, "Cancelled");
         }
         catch (Exception ex)
         {
           logger.LogError(ex, "Error during SpankBang scraping");
-          await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, "Error");
+          if (log != null) await scrapeLogService.FinishLog(log.Id, result?.Pages ?? 0, result?.NewVideos ?? 0, result?.Duplicates ?? 0, result?.Errors ?? 0, "Error");
         }
         finally
         {

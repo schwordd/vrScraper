@@ -6,9 +6,8 @@ namespace vrScraper.Scrapers.Interfaces
 {
     public interface IEpornerScraper : IVideoScraper
   {
-    Task<(VideoPlayerSettings PlayerSettings, List<string> CategoryTags, List<string> SoftTags, List<string> Stars, AdditionalVideoDetails VideoDetails)> GetDetails(DbVideoItem item);
+    Task<(VideoPlayerSettings PlayerSettings, List<string> CategoryTags, List<string> SoftTags, List<string> Stars, AdditionalVideoDetails VideoDetails)> GetDetails(DbVideoItem item, CancellationToken cancellationToken = default);
     Task<Quality?> GetBestVideoQuality(DbVideoItem item, VideoPlayerSettings settings);
-    Task ParseMissingInformations();
     Task ReparseInformations(CancellationToken cancellationToken = default);
     Task RemoveDeadByPicture(CancellationToken cancellationToken = default);
     Task DeleteErrorItems(CancellationToken cancellationToken = default);

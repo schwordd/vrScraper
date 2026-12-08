@@ -15,43 +15,56 @@
 <div class="scraper">
     <div class="pe-2">
         <label for="startPage">Start Page:</label>
-        <InputNumber @bind-Value="startPage" id="startPage" class="form-control input-width-small page-number-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)" />
+        <InputNumber @bind-Value="startPage" id="startPage" class="form-control input-width-small page-number-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                     title="First listing page to scan for new videos (1 = newest)" />
     </div>
     <div class="pe-2">
         <label for="count">Pages:</label>
-        <InputNumber @bind-Value="count" id="count" class="form-control input-width-small page-number-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)" />
+        <InputNumber @bind-Value="count" id="count" class="form-control input-width-small page-number-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                     title="Number of listing pages to scan (-1 = all pages)" />
     </div>
     <div class="pe-2">
-        <button class="btn btn-primary" @onclick="Scrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)">Scrape</button>
+        <button class="btn btn-primary" @onclick="Scrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                title="Scans the listing pages above for new videos and adds them incl. tags and actresses. Existing videos are skipped.">Scrape</button>
     </div>
-
-    @if (SelectedScraper?.SupportsRescrape == true)
-    {
-        <div class="pe-2">
-            <button class="btn btn-outline-primary" @onclick="Rescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)">Rescrape</button>
-        </div>
-    }
-
-    @if (SelectedScraper?.SupportsDeadThumbnailCheck == true)
-    {
-        <div class="pe-2">
-            <button class="btn btn-outline-secondary" @onclick="RemoveDead" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)">Check Dead Thumbnails</button>
-        </div>
-    }
-
-    @if (SelectedScraper?.SupportsDeleteErrors == true)
-    {
-        <div class="pe-2">
-            <button class="btn btn-danger" @onclick="DeleteErrorItems" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)">Delete Items With Errors</button>
-        </div>
-    }
-
     <div class="pe-2">
-        <button class="btn btn-warning stop-button" @onclick="StopScraping" disabled="@(!(SelectedScraper?.ScrapingInProgress ?? false))">
+        <button class="btn btn-warning stop-button" @onclick="StopScraping" disabled="@(!(SelectedScraper?.ScrapingInProgress ?? false))"
+                title="Stops the running operation (scrape or any maintenance task below). Progress made so far is kept.">
             <i class="icon-square"></i> Stop
         </button>
     </div>
 </div>
+
+@if (SelectedScraper?.SupportsRescrape == true || SelectedScraper?.SupportsDeadThumbnailCheck == true || SelectedScraper?.SupportsDeleteErrors == true)
+{
+    <div class="scraper-maintenance">
+        <span class="maintenance-label">Maintenance</span>
+
+        @if (SelectedScraper?.SupportsRescrape == true)
+        {
+            <button class="btn btn-sm btn-outline-secondary" @onclick="Rescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                    title="Re-reads tags, actresses, views, rating and title of ALL videos of this site from their video pages (oldest first). Ignores Start Page / Pages. Takes hours - can be stopped and continued later.">
+                reScrape all
+            </button>
+        }
+
+        @if (SelectedScraper?.SupportsDeadThumbnailCheck == true)
+        {
+            <button class="btn btn-sm btn-outline-secondary" @onclick="RemoveDead" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                    title="Checks the thumbnail of every video (all sites). A 404 marks the video as error. Deletes nothing.">
+                Check dead thumbnails
+            </button>
+        }
+
+        @if (SelectedScraper?.SupportsDeleteErrors == true)
+        {
+            <button class="btn btn-sm btn-outline-danger" @onclick="DeleteErrorItems" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                    title="Re-checks every video marked as error (all sites) live. Deletes only videos whose page is gone (404). Working videos are unmarked, unclear ones are kept.">
+                Delete items with errors
+            </button>
+        }
+    </div>
+}
 
 @if (scrapingStatus != string.Empty)
 {
