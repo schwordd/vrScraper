@@ -35,16 +35,40 @@
     </div>
 </div>
 
+@if (SelectedScraper is IEpornerScraper)
+{
+    <div class="scraper-maintenance">
+        <span class="maintenance-label">API</span>
+
+        <label for="apiDays" class="api-days-label" title="How far back 'Scrape new' looks. 0 = since the last API scan (first run: 30 days)">Days back</label>
+        <InputNumber @bind-Value="apiDaysBack" id="apiDays" class="form-control api-days-input" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                     title="How far back 'Scrape new' looks. 0 = since the last API scan (first run: 30 days)" />
+
+        <button class="btn btn-sm btn-outline-primary" @onclick="ApiScrapeNew" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                title="Finds new VR 4K videos via the official API - complete, unlike the listing pages which are not sorted by date. Details (soft tags) are loaded from the video page.">
+            Scrape new
+        </button>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="ApiStatusSync" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                title="Checks ALL videos of this site via the API (100 per request, takes minutes). Deletes a video only if the API reports it removed AND its page returns 404. Clears error marks of working videos.">
+            Sync status
+        </button>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="ApiRescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
+                title="Refreshes categories, actresses, views, rating, title and duration of ALL videos via the API (about 3 h instead of days). Soft tags are kept as they are (not available via API).">
+            reScrape all
+        </button>
+    </div>
+}
+
 @if (SelectedScraper?.SupportsRescrape == true || SelectedScraper?.SupportsDeadThumbnailCheck == true || SelectedScraper?.SupportsDeleteErrors == true)
 {
     <div class="scraper-maintenance">
-        <span class="maintenance-label">Maintenance</span>
+        <span class="maintenance-label">Pages</span>
 
         @if (SelectedScraper?.SupportsRescrape == true)
         {
             <button class="btn btn-sm btn-outline-secondary" @onclick="Rescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                    title="Re-reads tags, actresses, views, rating and title of ALL videos of this site from their video pages (oldest first). Ignores Start Page / Pages. Takes hours - can be stopped and continued later.">
-                reScrape all
+                    title="Re-reads tags incl. soft tags, actresses, views, rating and title of ALL videos of this site from their video pages (oldest first). Ignores Start Page / Pages. Takes a day or more - can be stopped and continued later.">
+                reScrape all (pages)
             </button>
         }
 
@@ -194,6 +218,35 @@
         SelectedScraper.IsScheduledScraping = false;
 
         await SelectedScraper.StartDeleteErrors();
+        scrapingStatus = "Starting...";
+        StartStatusUpdates();
+    }
+
+    private int apiDaysBack = 0;
+
+    private void ApiScrapeNew(MouseEventArgs e)
+    {
+        if (SelectedScraper is not IEpornerScraper eporner) return;
+        eporner.IsScheduledScraping = false;
+        eporner.StartApiScrapeNew(Math.Max(0, apiDaysBack));
+        scrapingStatus = "Starting...";
+        StartStatusUpdates();
+    }
+
+    private void ApiStatusSync(MouseEventArgs e)
+    {
+        if (SelectedScraper is not IEpornerScraper eporner) return;
+        eporner.IsScheduledScraping = false;
+        eporner.StartApiStatusSync();
+        scrapingStatus = "Starting...";
+        StartStatusUpdates();
+    }
+
+    private void ApiRescrape(MouseEventArgs e)
+    {
+        if (SelectedScraper is not IEpornerScraper eporner) return;
+        eporner.IsScheduledScraping = false;
+        eporner.StartApiRescrape();
         scrapingStatus = "Starting...";
         StartStatusUpdates();
     }

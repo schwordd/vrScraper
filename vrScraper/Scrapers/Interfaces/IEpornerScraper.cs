@@ -14,5 +14,10 @@ namespace vrScraper.Scrapers.Interfaces
     void StartRemoveByDeadPicture();
     void StartDeleteErrorItems();
     void StartReparseInformations();
+
+    // Official API v2
+    void StartApiScrapeNew(int daysBack);
+    void StartApiStatusSync();
+    void StartApiRescrape();
   }
 }

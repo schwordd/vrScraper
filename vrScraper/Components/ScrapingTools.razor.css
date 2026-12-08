@@ -26,6 +26,31 @@
     margin-right: 4px;
 }
 
+.scraper-maintenance + .scraper-maintenance {
+    border-top: none;
+    padding-top: 0;
+    margin-top: -12px;
+}
+
+.maintenance-label {
+    min-width: 44px;
+}
+
+.api-days-label {
+    color: var(--color-text-secondary);
+    font-size: 12px;
+    margin: 0;
+}
+
+/* InputNumber renders its own <input> - scoped CSS needs ::deep to reach it */
+.scraper-maintenance ::deep .api-days-input {
+    width: 64px;
+    flex: 0 0 64px;
+    padding: 3px 8px;
+    font-size: 12px;
+    height: auto;
+}
+
 .scraper-maintenance .btn {
     font-size: 12px;
     padding: 4px 10px;

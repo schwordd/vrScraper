@@ -17,7 +17,7 @@ using System.Threading;
 
 namespace vrScraper.Scrapers
 {
-  public class EpornerScraper(ILogger<EpornerScraper> logger, IServiceProvider serviceProvider, IVideoService vs, ITagNormalizationService tagNorm) : IEpornerScraper
+  public partial class EpornerScraper(ILogger<EpornerScraper> logger, IServiceProvider serviceProvider, IVideoService vs, ITagNormalizationService tagNorm) : IEpornerScraper
   {
     public string SiteName => "eporner.com";
     public string DisplayName => "Eporner";
