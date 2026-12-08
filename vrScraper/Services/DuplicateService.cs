@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using vrScraper.DB;
 using vrScraper.DB.Models;
+using vrScraper.Scrapers.Interfaces;
 using vrScraper.Services.Interfaces;
 using vrScraper.Services.Models;
 
@@ -426,17 +427,113 @@ namespace vrScraper.Services
           .GroupBy(Find)
           .Select(g => new DuplicateGroup
           {
-            Videos = g.Select(i => videos[byVideo[i].Id])
-              .OrderByDescending(v => v.Liked)
-              .ThenByDescending(v => v.PlayCount)
-              .ThenByDescending(v => v.Views ?? 0)
-              .ToList(),
+            // Erstes Video = Vorschlag zum Behalten (Aufloesung > FPS > Bitrate > Laufzeit > Views)
+            Videos = DuplicateMerger.RankForKeep(g.Select(i => videos[byVideo[i].Id])),
             BestDistance = best[g.Key]
           })
-          .OrderBy(g => g.BestDistance)
+          .Select(g =>
+          {
+            // Enthaelt die Gruppe schon eine gemergte Gruppe: deren Video bleibt das behaltene (stabile ID),
+            // die neuen Videos kommen nur dazu
+            var existing = g.Videos.Where(v => v.MergedCopyCount > 0).OrderByDescending(v => v.MergedCopyCount).FirstOrDefault();
+            if (existing != null)
+            {
+              g.ExtendsMergedGroup = true;
+              g.Videos.Remove(existing);
+              g.Videos.Insert(0, existing);
+            }
+            return g;
+          })
+          .OrderByDescending(g => g.ExtendsMergedGroup)
+          .ThenBy(g => g.BestDistance)
           .ThenByDescending(g => g.Videos.Count)
           .ToList();
       }, ct);
+    }
+
+    // ------------------------------------------------------------------ merging
+
+    public async Task MergeGroup(long keepId, IReadOnlyList<long> duplicateIds, string? preferredTitle = null)
+    {
+      using (var scope = serviceProvider.CreateScope())
+      {
+        var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+        await DuplicateMerger.MergeAsync(context, keepId, duplicateIds);
+        if (!string.IsNullOrWhiteSpace(preferredTitle))
+          await context.VideoItems.Where(v => v.Id == keepId).ExecuteUpdateAsync(s => s.SetProperty(v => v.PreferredTitle, preferredTitle));
+      }
+      logger.LogInformation("Merged {Count} duplicate(s) into video {KeepId}: {Ids}", duplicateIds.Count, keepId, string.Join(", ", duplicateIds));
+      await RefreshAfterMergeChange(duplicateIds.Append(keepId).ToList());
+    }
+
+    public async Task SetPreferredTitle(long keptId, string? title)
+    {
+      using (var scope = serviceProvider.CreateScope())
+      {
+        var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+        var value = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+        await context.VideoItems.Where(v => v.Id == keptId).ExecuteUpdateAsync(s => s.SetProperty(v => v.PreferredTitle, value));
+      }
+      await videoService.RefreshVideos([keptId]);
+    }
+
+    public async Task<List<MergedGroup>> GetMergedGroups()
+    {
+      var all = await videoService.GetAllVideoItemsIncludingMerged();
+      var byId = all.ToDictionary(v => v.Id);
+      return all
+        .Where(v => v.DuplicateOfId != null && byId.ContainsKey(v.DuplicateOfId.Value))
+        .GroupBy(v => v.DuplicateOfId!.Value)
+        .Select(g => new MergedGroup { Kept = byId[g.Key], Copies = DuplicateMerger.RankForKeep(g) })
+        .OrderByDescending(g => g.Kept.Id)
+        .ToList();
+    }
+
+    public async Task Unmerge(long videoId)
+    {
+      long? formerKeep;
+      using (var scope = serviceProvider.CreateScope())
+      {
+        var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+        formerKeep = await context.VideoItems.Where(v => v.Id == videoId).Select(v => v.DuplicateOfId).FirstOrDefaultAsync();
+        await DuplicateMerger.UnmergeAsync(context, videoId);
+      }
+      logger.LogInformation("Unmerged video {Id}", videoId);
+      await RefreshAfterMergeChange(formerKeep.HasValue ? [videoId, formerKeep.Value] : [videoId]);
+    }
+
+    public async Task MakeKept(long videoId)
+    {
+      long? formerKeep;
+      using (var scope = serviceProvider.CreateScope())
+      {
+        var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+        formerKeep = await context.VideoItems.Where(v => v.Id == videoId).Select(v => v.DuplicateOfId).FirstOrDefaultAsync();
+        await DuplicateMerger.MakeKeptAsync(context, videoId);
+      }
+      logger.LogInformation("Video {Id} is now the kept video of its group", videoId);
+      await RefreshAfterMergeChange(formerKeep.HasValue ? [videoId, formerKeep.Value] : [videoId]);
+    }
+
+    public async Task RefreshQuality(IReadOnlyList<long> videoIds, CancellationToken ct = default)
+    {
+      var eporner = serviceProvider.GetRequiredService<IEpornerScraper>();
+      foreach (var id in videoIds)
+      {
+        ct.ThrowIfCancellationRequested();
+        var video = await videoService.GetVideoById(id);
+        if (video == null || !video.Site.Equals("eporner.com", StringComparison.OrdinalIgnoreCase))
+          continue;
+        // Anfragen an www.eporner.com laufen ueber die zentrale Bremse (ResilientHttp)
+        await eporner.RefreshQualityInfo(id, ct);
+      }
+    }
+
+    private async Task RefreshAfterMergeChange(IReadOnlyCollection<long> affectedIds)
+    {
+      // Nur die betroffenen Gruppen neu laden + zusammenrechnen (statt aller Videos), Watchlists neu laden
+      await videoService.RefreshVideos(affectedIds);
+      await serviceProvider.GetRequiredService<ITabService>().Initialize();
     }
 
     public async Task IgnoreGroup(IReadOnlyList<long> videoIds)

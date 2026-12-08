@@ -19,5 +19,11 @@ namespace vrScraper.Scrapers.Interfaces
     void StartApiScrapeNew(int daysBack);
     void StartApiStatusSync();
     void StartApiRescrape();
+
+    /// <summary>
+    /// Loads fps (API) and bitrate (video page) of a video and stores them. Values that cannot be
+    /// determined (site unreachable, rate limit) stay unchanged.
+    /// </summary>
+    Task<(int? Fps, int? BitrateKbps)> RefreshQualityInfo(long videoId, CancellationToken ct = default);
   }
 }

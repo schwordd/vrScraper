@@ -1,0 +1,230 @@
+@using System.Globalization
+@implements IDisposable
+@inject IPerformerDirectoryService DirectoryService
+
+<div class="ad-section">
+    <h5 class="ad-title"><i class="icon-users"></i> Actress detection</h5>
+    <p class="ad-desc">
+        Actresses are only detected in titles once they are known. This imports the site's performer directory
+        (female, names with at least two words) and links every name found in a title. Suggestions below catch
+        names that are not in the directory - e.g. a known first name followed by a word that appears in many titles.
+    </p>
+
+    <div class="ad-row">
+        <div class="ad-info">
+            <strong>@_count.ToString("N0", CultureInfo.InvariantCulture)</strong> performers in directory
+            <span class="ad-muted">@(_lastImport.HasValue ? $"· last import {_lastImport.Value.ToLocalTime():dd.MM.yy HH:mm}" : "· never imported")</span>
+        </div>
+        <div class="ad-actions">
+            @if (DirectoryService.InProgress)
+            {
+                <button class="btn btn-sm btn-outline-secondary" @onclick="() => DirectoryService.Stop()"><i class="icon-square"></i> Stop</button>
+            }
+            else
+            {
+                <button class="btn btn-sm btn-outline-primary" @onclick="StartImport"
+                        title="Imports ~45,000 performers from the site API (rate limited, ~10 min), then links names found in titles">
+                    <i class="icon-download"></i> Import directory &amp; detect
+                </button>
+                <button class="btn btn-sm btn-outline-secondary" @onclick="StartMatch" disabled="@(_count == 0)"
+                        title="Only re-runs the detection against the already imported directory (seconds)">
+                    <i class="icon-scan"></i> Detect only
+                </button>
+            }
+        </div>
+    </div>
+    @if (!string.IsNullOrEmpty(_status))
+    {
+        <p class="ad-status">@_status</p>
+    }
+
+    @* ---------------- Review of automatically detected actresses ---------------- *@
+    <div class="ad-row ad-suggest-head">
+        <div class="ad-info">
+            <strong>Newly detected</strong>
+            <span class="ad-muted">(@(_review?.Count ?? 0) to review@(_review != null ? $", {_review.Count(r => r.Suspicious)} marked 'check'" : ""))</span>
+        </div>
+        <div class="ad-actions">
+            @if (_review != null && _review.Count > 0)
+            {
+                <label class="ad-toggle"><input type="checkbox" @bind="_suspiciousOnly" /> only 'check'</label>
+                <button class="btn btn-sm btn-outline-success" @onclick="KeepAllShown" title="Confirm all names currently shown">
+                    <i class="icon-check-check"></i> Keep all shown
+                </button>
+            }
+            <button class="btn btn-sm btn-outline-secondary" @onclick="LoadReview" disabled="@_loadingReview">
+                <i class="icon-refresh-cw"></i> @(_review == null ? "Show" : "Refresh")
+            </button>
+        </div>
+    </div>
+
+    @if (_loadingReview)
+    {
+        <p class="ad-muted">Loading…</p>
+    }
+    else if (_review != null && _review.Count == 0)
+    {
+        <p class="ad-muted">Nothing to review.</p>
+    }
+    else if (_review != null)
+    {
+        <div class="ad-suggestions">
+            @foreach (var d in ShownReview)
+            {
+                <div class="ad-suggestion @(d.Suspicious ? "suspicious" : "")" @key="d.StarId">
+                    <div class="ad-suggestion-main">
+                        <span class="ad-name">@d.Name @if (d.Suspicious) { <span class="ad-check" title="All words are dictionary words and the first word is rarely a first name - may be a phrase, not a name">check</span> }</span>
+                        <span class="ad-count">@d.VideoCount videos</span>
+                    </div>
+                    <div class="ad-samples" title="@string.Join("\n", d.SampleTitles)">@string.Join(" · ", d.SampleTitles)</div>
+                    <div class="ad-suggestion-actions">
+                        <button class="btn btn-sm btn-outline-success" @onclick="() => Keep(d)"><i class="icon-check"></i> Keep</button>
+                        <button class="btn btn-sm btn-outline-danger" @onclick="() => Remove(d)" title="Wrong detection: remove links and never detect this name again">
+                            <i class="icon-x"></i> Remove
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+
+    <div class="ad-row ad-suggest-head">
+        <div class="ad-info"><strong>Suggestions</strong> <span class="ad-muted">(name-like word pairs in at least @_minVideos titles)</span></div>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="LoadSuggestions" disabled="@(_loading || _count == 0)">
+            <i class="icon-refresh-cw"></i> @(_suggestions == null ? "Show suggestions" : "Refresh")
+        </button>
+    </div>
+
+    @if (_loading)
+    {
+        <p class="ad-muted">Analysing titles…</p>
+    }
+    else if (_suggestions != null && _suggestions.Count == 0)
+    {
+        <p class="ad-muted">No suggestions.</p>
+    }
+    else if (_suggestions != null)
+    {
+        <div class="ad-suggestions">
+            @foreach (var s in _suggestions)
+            {
+                <div class="ad-suggestion" @key="s.Name">
+                    <div class="ad-suggestion-main">
+                        <span class="ad-name">@s.Name</span>
+                        <span class="ad-count">@s.VideoCount videos</span>
+                    </div>
+                    <div class="ad-samples" title="@string.Join("\n", s.SampleTitles)">@string.Join(" · ", s.SampleTitles)</div>
+                    <div class="ad-suggestion-actions">
+                        <button class="btn btn-sm btn-outline-success" @onclick="() => Accept(s)" title="Add as actress and link all videos with this name in the title">
+                            <i class="icon-check"></i> Add
+                        </button>
+                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => Ignore(s)" title="Not an actress - never suggest again">
+                            <i class="icon-x"></i> Ignore
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private const int _minVideos = 3;
+    private int _count;
+    private DateTime? _lastImport;
+    private string _status = string.Empty;
+    private bool _loading;
+    private bool _wasRunning;
+    private List<PerformerSuggestion>? _suggestions;
+    private List<DetectedActress>? _review;
+    private bool _loadingReview;
+    private bool _suspiciousOnly;
+    private Timer? _timer;
+
+    private IEnumerable<DetectedActress> ShownReview => _review == null ? [] : _suspiciousOnly ? _review.Where(r => r.Suspicious) : _review;
+
+    private async Task LoadReview()
+    {
+        _loadingReview = true;
+        StateHasChanged();
+        try { _review = await DirectoryService.GetPendingReview(); }
+        finally { _loadingReview = false; }
+    }
+
+    private async Task Keep(DetectedActress d)
+    {
+        _review?.Remove(d);
+        await DirectoryService.KeepDetected([d.StarId]);
+    }
+
+    private async Task KeepAllShown()
+    {
+        var shown = ShownReview.ToList();
+        foreach (var d in shown) _review?.Remove(d);
+        await DirectoryService.KeepDetected(shown.Select(d => d.StarId).ToList());
+    }
+
+    private async Task Remove(DetectedActress d)
+    {
+        _review?.Remove(d);
+        await DirectoryService.RemoveDetected(d.StarId);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshInfo();
+        _timer = new Timer(_ => _ = PollAsync(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+    }
+
+    private async Task PollAsync()
+    {
+        var running = DirectoryService.InProgress;
+        if (!running && !_wasRunning) return;
+        _status = DirectoryService.Status;
+        if (!running) await RefreshInfo();
+        _wasRunning = running;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshInfo()
+    {
+        try { (_count, _lastImport) = await DirectoryService.GetDirectoryInfo(); }
+        catch { /* Anzeige unkritisch */ }
+    }
+
+    private void StartImport()
+    {
+        DirectoryService.StartImportAndMatch();
+        _wasRunning = true;
+        _status = "Starting...";
+    }
+
+    private void StartMatch()
+    {
+        DirectoryService.StartMatch();
+        _wasRunning = true;
+        _status = "Starting...";
+    }
+
+    private async Task LoadSuggestions()
+    {
+        _loading = true;
+        StateHasChanged();
+        try { _suggestions = await DirectoryService.GetSuggestions(_minVideos); }
+        finally { _loading = false; }
+    }
+
+    private async Task Accept(PerformerSuggestion s)
+    {
+        _suggestions?.Remove(s);
+        await DirectoryService.AcceptSuggestion(s.Name);
+    }
+
+    private async Task Ignore(PerformerSuggestion s)
+    {
+        _suggestions?.Remove(s);
+        await DirectoryService.IgnoreSuggestion(s.Name);
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

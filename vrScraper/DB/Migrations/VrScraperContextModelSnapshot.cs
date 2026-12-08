@@ -64,6 +64,42 @@ namespace vrScraper.DB.Migrations
                     b.ToTable("DuplicateIgnores");
                 });
 
+            modelBuilder.Entity("vrScraper.DB.Models.DbKnownPerformer", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Gender")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Site")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("SitePerformerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("UpdatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("VideoCount")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name");
+
+                    b.HasIndex("Site", "SitePerformerId")
+                        .IsUnique();
+
+                    b.ToTable("KnownPerformers");
+                });
+
             modelBuilder.Entity("vrScraper.DB.Models.DbPlaybackEvent", b =>
                 {
                     b.Property<long>("Id")
@@ -244,10 +280,16 @@ namespace vrScraper.DB.Migrations
                     b.Property<DateTime?>("AddedUTC")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("BitrateKbps")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("DataVp")
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("Disliked")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("DuplicateOfId")
                         .HasColumnType("INTEGER");
 
                     b.Property<TimeSpan>("Duration")
@@ -256,7 +298,16 @@ namespace vrScraper.DB.Migrations
                     b.Property<int?>("ErrorCount")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("Fps")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime?>("FramesHashedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Height")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("HiddenUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("IsVr")
@@ -289,7 +340,13 @@ namespace vrScraper.DB.Migrations
                     b.Property<TimeSpan>("PlayDurationEst")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("PreferredTitle")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Quality")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("RemovedOnlineUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Site")
@@ -316,7 +373,12 @@ namespace vrScraper.DB.Migrations
                     b.Property<long?>("Views")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("Width")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("DuplicateOfId");
 
                     b.HasIndex("ErrorCount");
 

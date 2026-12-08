@@ -27,6 +27,12 @@
             </div>
         }
         <div class="duration-badge">@FormatDuration(Item.Duration)</div>
+        @if (Item.MergedCopyCount > 0)
+        {
+            <div class="copies-badge" title="@(Item.MergedCopyCount) merged duplicate(s) - used as playback fallback; tags, views and rating are combined">
+                <i class="icon-copy"></i> +@Item.MergedCopyCount
+            </div>
+        }
         @if (SimilarityScore.HasValue)
         {
             <div class="similarity-badge">@((SimilarityScore.Value * 100).ToString("F0"))%</div>
@@ -34,7 +40,7 @@
         @if (!Compact)
         {
             <div class="thumbnail-overlay">
-                <button class="btn btn-danger btn-sm delete-btn" @onclick:stopPropagation="true" @onclick="() => OnDelete.InvokeAsync(Item.Id)" title="Delete video">
+                <button class="btn btn-danger btn-sm delete-btn" @onclick:stopPropagation="true" @onclick="() => OnDelete.InvokeAsync(Item.Id)" title="Hide video (won't come back with scrapes - restore under Settings)">
                     <i class="icon-trash-2"></i>
                 </button>
                 <button class="btn btn-info btn-sm similar-btn" @onclick:stopPropagation="true" @onclick="() => OnShowSimilar.InvokeAsync(Item)" title="Find similar videos">

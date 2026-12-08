@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using vrScraper.DB;
 using vrScraper.DB.Models;
 using vrScraper.Scrapers.Interfaces;
+using vrScraper.Services.Interfaces;
 
 namespace vrScraper.Services
 {
@@ -22,7 +23,7 @@ namespace vrScraper.Services
   /// Caches resolved stream URLs per video. Without it every HTTP range request of the web player / hover preview
   /// triggered a full live scrape (video page + stream lookup) - dozens of requests to the site within seconds.
   /// </summary>
-  public class StreamSourceCache(ILogger<StreamSourceCache> logger) : IStreamSourceCache
+  public class StreamSourceCache(ILogger<StreamSourceCache> logger, IServiceProvider serviceProvider) : IStreamSourceCache
   {
     private const int CleanupThreshold = 500;
     private static readonly TimeSpan MaxKeep = TimeSpan.FromMinutes(30);
@@ -45,6 +46,9 @@ namespace vrScraper.Services
           return cached;
 
         var source = await scraper.GetSource(video, context);
+        if ((source == null || string.IsNullOrEmpty(source.Src)) && video.DuplicateOfId == null)
+          source = await TryMergedFallbacks(video, context);
+
         if (source != null && !string.IsNullOrEmpty(source.Src))
         {
           _cache[video.Id] = (source, DateTime.UtcNow);
@@ -65,6 +69,38 @@ namespace vrScraper.Services
     }
 
     public void Invalidate(long videoId) => _cache.TryRemove(videoId, out _);
+
+    /// <summary>The kept video has no playable source - try its merged duplicates, best quality first.</summary>
+    private async Task<VideoSource?> TryMergedFallbacks(DbVideoItem video, VrScraperContext context)
+    {
+      // Lazy aufloesen: VideoService/ScraperRegistry haengen ihrerseits an vielen Diensten
+      var videoService = serviceProvider.GetRequiredService<IVideoService>();
+      var registry = serviceProvider.GetRequiredService<IScraperRegistry>();
+
+      var copies = (await videoService.GetAllVideoItemsIncludingMerged())
+        .Where(v => v.DuplicateOfId == video.Id && v.RemovedOnlineUtc == null && v.HiddenUtc == null)
+        .ToList();
+
+      foreach (var copy in DuplicateMerger.RankForKeep(copies))
+      {
+        var copyScraper = registry.GetScraperForSite(copy.Site);
+        if (copyScraper == null) continue;
+        try
+        {
+          var source = await copyScraper.GetSource(copy, context);
+          if (source != null && !string.IsNullOrEmpty(source.Src))
+          {
+            logger.LogInformation("Video {Id} has no source - playing merged copy {CopyId} instead", video.Id, copy.Id);
+            return source;
+          }
+        }
+        catch (Exception ex)
+        {
+          logger.LogWarning("Fallback copy {CopyId} for video {Id} failed: {Message}", copy.Id, video.Id, ex.Message);
+        }
+      }
+      return null;
+    }
 
     private bool TryGetFresh(long videoId, TimeSpan maxAge, out VideoSource? source)
     {

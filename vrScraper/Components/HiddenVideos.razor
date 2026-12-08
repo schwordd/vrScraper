@@ -1,0 +1,53 @@
+@using vrScraper.DB.Models
+@inject IVideoService VideoService
+
+<div class="hv-section">
+    <div class="hv-head">
+        <h5 class="hv-title"><i class="icon-eye-off"></i> Hidden videos <span class="hv-count">@(_hidden?.Count ?? 0)</span></h5>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="Toggle">@(_open ? "Close" : "Show")</button>
+    </div>
+    <p class="hv-desc">"Delete" in the grid and in HereSphere hides a video: it disappears everywhere and is never added again by a scrape. Restore it here.</p>
+
+    @if (_open && _hidden != null)
+    {
+        @if (_hidden.Count == 0)
+        {
+            <p class="hv-muted">No hidden videos.</p>
+        }
+        else
+        {
+            <div class="hv-list">
+                @foreach (var v in _hidden)
+                {
+                    <div class="hv-item" @key="v.Id">
+                        <img src="@v.Thumbnail" alt="" loading="lazy" />
+                        <div class="hv-info">
+                            <div class="hv-name" title="@v.Title">@(v.NormalizedTitle ?? v.Title)</div>
+                            <div class="hv-muted">hidden @v.HiddenUtc!.Value.ToLocalTime().ToString("dd.MM.yy HH:mm")@(v.MergedCopyCount > 0 ? $" · group with {v.MergedCopyCount} cop{(v.MergedCopyCount == 1 ? "y" : "ies")}" : "")</div>
+                        </div>
+                        <button class="btn btn-sm btn-outline-success" @onclick="() => Restore(v)"><i class="icon-undo-2"></i> Restore</button>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private bool _open;
+    private List<DbVideoItem>? _hidden;
+
+    protected override async Task OnInitializedAsync() => _hidden = await VideoService.GetHiddenVideos();
+
+    private async Task Toggle()
+    {
+        _open = !_open;
+        if (_open) _hidden = await VideoService.GetHiddenVideos();
+    }
+
+    private async Task Restore(DbVideoItem v)
+    {
+        _hidden?.Remove(v);
+        await VideoService.UnhideVideo(v.Id);
+    }
+}

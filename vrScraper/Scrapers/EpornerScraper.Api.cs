@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using vrScraper.DB;
 using vrScraper.DB.Models;
 using vrScraper.Normalization.Interfaces;
+using vrScraper.Services;
 using vrScraper.Services.Interfaces;
 
 namespace vrScraper.Scrapers
@@ -94,6 +95,7 @@ namespace vrScraper.Scrapers
       {
         result = await ScrapeNewViaApi(daysBack, ct);
         status = "Completed";
+        StartHashingOfNewVideos();
       }
       catch (OperationCanceledException)
       {
@@ -334,7 +336,7 @@ namespace vrScraper.Scrapers
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
 
-      var videos = await context.VideoItems.AsNoTracking()
+      var videos = await context.VideoItems.AsNoTracking().NotRemovedOnline()
         .Where(v => v.Site == SiteName)
         .Select(v => new { v.Id, v.Link, v.ErrorCount, v.Title, v.Thumbnail })
         .ToListAsync(ct);
@@ -396,6 +398,7 @@ namespace vrScraper.Scrapers
       // --- Phase 2: second opinion from the video page before anything is deleted
       var throttle = new AdaptiveThrottle(logger, speedFactor: 0.5, minDelayMs: 1000);
       int deleted = 0, kept = 0, unclear = 0, liveDespiteApi = 0;
+      var promotedAny = false;
       const int maxConsecutiveUnclear = 5;
 
       for (var i = 0; i < gone.Count; i++)
@@ -421,12 +424,19 @@ namespace vrScraper.Scrapers
         }
         catch (VideoNotFoundException)
         {
-          var entity = await context.VideoItems.FindAsync([info.Id], ct);
-          if (entity != null)
+          // Ohne Gruppe: loeschen. In einer Gruppe: als "online entfernt" behalten (Titel/Tags bleiben im
+          // Gesamt-Video), ggf. rueckt eine lebende Kopie nach (inkl. Like, Verlauf, Watchlists)
+          using var deleteScope = serviceProvider.CreateScope();
+          var deleteContext = deleteScope.ServiceProvider.GetRequiredService<VrScraperContext>();
+          var result = await DuplicateMerger.HandleRemovedOnlineAsync(deleteContext, info.Id);
+          deleted++;
+          if (result == DuplicateMerger.RemovedOnlineResult.KeptAsTombstone)
           {
-            context.VideoItems.Remove(entity);
-            await context.SaveChangesAsync(ct);
-            deleted++;
+            promotedAny = true;
+            logger.LogInformation("Status sync: video {Id} '{Title}' removed online - kept as tombstone of its duplicate group", info.Id, info.Title);
+          }
+          else
+          {
             logger.LogInformation("Status sync: deleted video {Id} '{Title}' (API gone + page 404)", info.Id, info.Title);
           }
           throttle.RegisterSuccess();
@@ -444,9 +454,101 @@ namespace vrScraper.Scrapers
           await throttle.WaitAsync(ct);
       }
 
+      if (promotedAny)
+        await serviceProvider.GetRequiredService<ITabService>().Initialize();
+
       _scrapingStatus = $"✓ API status sync finished - Ok: {active}, Dead: {deleted}, Errors: {unclear + kept} (gone per API: {gone.Count}, unavailable: {unavailable})";
       logger.LogInformation("Status sync finished: {Deleted} deleted, {Kept} kept (page live), {Unclear} unclear", deleted, kept, unclear);
       await Task.Delay(5000, ct);
+    }
+
+    /// <summary>
+    /// Hashes thumbnails of new videos in the background (seconds via the CDN) so new duplicates show up as
+    /// suggestions on the duplicates page. Only unhashed videos are processed; merging always stays manual.
+    /// </summary>
+    private void StartHashingOfNewVideos()
+    {
+      try
+      {
+        serviceProvider.GetRequiredService<IDuplicateService>().StartHashing();
+      }
+      catch (Exception ex)
+      {
+        logger.LogWarning("Could not start thumbnail hashing after scrape: {Message}", ex.Message);
+      }
+    }
+
+    // ------------------------------------------------------------------ quality info (duplicates)
+
+    public async Task<(int? Fps, int? BitrateKbps)> RefreshQualityInfo(long videoId, CancellationToken ct = default)
+    {
+      using var scope = serviceProvider.CreateScope();
+      var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+      var video = await context.VideoItems.FindAsync([videoId], ct);
+      if (video == null) return (null, null);
+
+      var hash = EpornerApiClient.ExtractVideoId(video.Link);
+      if (hash != null)
+      {
+        try
+        {
+          var api = await Api.GetVideoAsync(hash, "quality", ct);
+          if (api?.Quality?.Fps > 0)
+            video.Fps = api.Quality.Fps;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+          logger.LogWarning("Quality info: API lookup for {Id} failed: {Message}", videoId, ex.Message);
+        }
+      }
+
+      try
+      {
+        var (_, _, _, _, details) = await GetDetails(video, ct);
+        var kbps = ParseBitrateKbps(details.Bitrate);
+        if (kbps.HasValue)
+          video.BitrateKbps = kbps;
+        if (details.Width > 0 && details.Height > 0)
+        {
+          video.Width = details.Width;
+          video.Height = details.Height;
+        }
+      }
+      catch (Exception ex) when (ex is not OperationCanceledException)
+      {
+        logger.LogWarning("Quality info: page lookup for {Id} failed: {Message}", videoId, ex.Message);
+      }
+
+      await context.SaveChangesAsync(ct);
+
+      // Im Speicher nachziehen, damit die Anzeige ohne Reload stimmt
+      var mem = await vs.GetVideoById(videoId);
+      if (mem != null)
+      {
+        mem.Fps = video.Fps;
+        mem.BitrateKbps = video.BitrateKbps;
+        mem.Width = video.Width;
+        mem.Height = video.Height;
+      }
+      return (video.Fps, video.BitrateKbps);
+    }
+
+    /// <summary>"6000k", "6000 kbps", "6.5 Mbps", "6000000" (bps) -> kbit/s.</summary>
+    internal static int? ParseBitrateKbps(string? raw)
+    {
+      if (string.IsNullOrWhiteSpace(raw)) return null;
+      var m = System.Text.RegularExpressions.Regex.Match(raw.Trim(), @"^([\d.,]+)\s*([kKmMgG]?)\s*(?:b(?:it)?p?s?|bit/s)?$");
+      if (!m.Success) return null;
+      if (!double.TryParse(m.Groups[1].Value.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var value))
+        return null;
+      var kbps = m.Groups[2].Value.ToLowerInvariant() switch
+      {
+        "k" => value,
+        "m" => value * 1000,
+        "g" => value * 1_000_000,
+        _ => value >= 100_000 ? value / 1000 : value // ohne Einheit: grosse Zahl = bit/s, sonst kbit/s
+      };
+      return kbps is > 0 and < 10_000_000 ? (int)Math.Round(kbps) : null;
     }
 
     // ------------------------------------------------------------------ 3. metadata refresh
@@ -461,7 +563,7 @@ namespace vrScraper.Scrapers
       using (var scope = serviceProvider.CreateScope())
       {
         var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
-        videos = (await context.VideoItems.AsNoTracking()
+        videos = (await context.VideoItems.AsNoTracking().WorthScraping()
             .Where(v => v.Site == SiteName)
             .OrderBy(v => v.LastScrapedUtc)
             .Select(v => new { v.Id, v.Link })
@@ -629,6 +731,8 @@ namespace vrScraper.Scrapers
         video.SiteRating = api.RatingNormalized.Value;
       if (api.LengthSec > 0)
         video.Duration = TimeSpan.FromSeconds(api.LengthSec);
+      if (api.Quality?.Fps > 0)
+        video.Fps = api.Quality.Fps;
       video.LastScrapedUtc = DateTime.UtcNow;
 
       await context.SaveChangesAsync(ct);

@@ -38,6 +38,9 @@ namespace vrScraper.Controllers
         return Ok();
       }
 
+      // Alter Link auf eine gemergte Kopie: Tracking gehoert zum behaltenen Video
+      videoId = (await videoService.ResolveVideo(videoId))?.Id ?? videoId;
+
       var utcTimestamp = model.Utc > 0
         ? DateTimeOffset.FromUnixTimeMilliseconds((long)model.Utc).UtcDateTime
         : DateTime.UtcNow;

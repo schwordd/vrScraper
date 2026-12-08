@@ -92,14 +92,15 @@ namespace vrScraper.Controllers
 
       logger.LogInformation("Detail query for {videoId}", videoId);
 
-      var foundVideo = await videoService.GetVideoById(videoId);
+      var foundVideo = await videoService.ResolveVideo(videoId);
       if (foundVideo == null) return NotFound();
 
       // Handle deleteFile request
       if (model.DeleteFile == true)
       {
         logger.LogInformation("HereSphere delete request for video {videoId}", videoId);
-        await videoService.DeleteVideo(foundVideo.Id);
+        // Ausblenden statt loeschen: kommt durch keinen Scrape zurueck, in den Settings wiederherstellbar
+        await videoService.HideVideo(foundVideo.Id);
         return Ok();
       }
 

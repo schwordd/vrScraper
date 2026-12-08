@@ -60,7 +60,7 @@ namespace vrScraper.Controllers
     {
       logger.LogInformation("Detail query for {videoId}", videoId);
 
-      var foundVideo = await videoService.GetVideoById(videoId);
+      var foundVideo = await videoService.ResolveVideo(videoId);
       if (foundVideo == null) return NotFound();
 
       logger.LogDebug("[TRACK] DeoVR Detail: video {VidId}", videoId);

@@ -17,6 +17,8 @@ namespace vrScraper.Services
   public class VideoService(ILogger<VideoService> logger, IServiceProvider serviceProvider) : IVideoService, IDisposable
   {
     private List<DbVideoItem> videoItems = new List<DbVideoItem>();
+    // Ohne gemergte Dubletten - das sehen UI, Tabs und VR-Player
+    private List<DbVideoItem> visibleItems = new List<DbVideoItem>();
     private readonly ReaderWriterLockSlim _videoLock = new ReaderWriterLockSlim();
 
     private readonly object dblock = new object();
@@ -45,11 +47,114 @@ namespace vrScraper.Services
         .Include(a => a.VideoStars).Include(a => a.VideoTags)
         .Include(a => a.Engagement)
         .AsNoTracking().AsSplitQuery().ToListAsync();
-      _videoLock.EnterWriteLock();
-      try { this.videoItems = items; }
-      finally { _videoLock.ExitWriteLock(); }
-      logger.LogInformation("all video meta data reloaded ({items} items)", items.Count);
 
+      var merged = AggregateMergedDuplicates(items);
+
+      _videoLock.EnterWriteLock();
+      try
+      {
+        this.videoItems = items;
+        this.visibleItems = items.Where(v => v.IsVisible).ToList();
+      }
+      finally { _videoLock.ExitWriteLock(); }
+      logger.LogInformation("all video meta data reloaded ({items} items, {merged} merged duplicates)", items.Count, merged);
+
+    }
+
+    /// <summary>
+    /// Reloads only the given videos and everything in their duplicate groups (instead of all videos) and
+    /// recombines those groups. Used after merge/unmerge - milliseconds instead of a full reload.
+    /// </summary>
+    public async Task RefreshVideos(IReadOnlyCollection<long> videoIds)
+    {
+      if (videoIds.Count == 0) return;
+
+      using var scope = serviceProvider.CreateScope();
+      var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+
+      // Gruppen-Kopf jedes betroffenen Videos ermitteln, dann die kompletten Gruppen laden
+      var heads = await context.VideoItems.AsNoTracking()
+        .Where(v => videoIds.Contains(v.Id))
+        .Select(v => v.DuplicateOfId ?? v.Id)
+        .ToListAsync();
+      var groupIds = heads.Concat(videoIds).Distinct().ToList();
+
+      var fresh = await context.VideoItems
+        .Where(v => groupIds.Contains(v.Id) || (v.DuplicateOfId != null && groupIds.Contains(v.DuplicateOfId.Value)))
+        .Include(a => a.Tags).Include(a => a.Stars)
+        .Include(a => a.VideoStars).Include(a => a.VideoTags)
+        .Include(a => a.Engagement)
+        .AsNoTracking().AsSplitQuery().ToListAsync();
+
+      // Frisch geladene (noch nicht zusammengerechnete) Objekte -> nur diese Gruppen kombinieren
+      AggregateMergedDuplicates(fresh);
+
+      var freshIds = fresh.Select(v => v.Id).ToHashSet();
+      var removedIds = videoIds.Where(id => !freshIds.Contains(id)).ToHashSet(); // inzwischen geloescht
+
+      _videoLock.EnterWriteLock();
+      try
+      {
+        // Neue Listen statt In-Place-Aenderung (laufende Iterationen bleiben gueltig)
+        var all = videoItems.Where(v => !freshIds.Contains(v.Id) && !removedIds.Contains(v.Id)).Concat(fresh).ToList();
+        videoItems = all;
+        visibleItems = all.Where(v => v.IsVisible).ToList();
+      }
+      finally { _videoLock.ExitWriteLock(); }
+
+      logger.LogInformation("Refreshed {Count} video(s) of {Groups} group(s)", fresh.Count, heads.Distinct().Count());
+    }
+
+    /// <summary>
+    /// Builds the "combined" view of a kept video and its merged duplicates - in memory only, the database rows
+    /// stay untouched (so every rescrape keeps working on its own row): union of tags and actresses, the best
+    /// available (decoded) title, summed views and a views-weighted site rating.
+    /// </summary>
+    private static int AggregateMergedDuplicates(List<DbVideoItem> items)
+    {
+      var byId = items.ToDictionary(v => v.Id);
+      var groups = items.Where(v => v.DuplicateOfId != null).GroupBy(v => v.DuplicateOfId!.Value).ToList();
+
+      foreach (var group in groups)
+      {
+        if (!byId.TryGetValue(group.Key, out var primary))
+          continue; // verwaist (Ziel geloescht) - bleibt einfach unsichtbar
+
+        var members = group.Prepend(primary).ToList();
+        // Badge zeigt nur abspielbare Fallback-Kopien (online entfernte zaehlen nur fuer Tags/Titel)
+        primary.MergedCopyCount = group.Count(c => c.RemovedOnlineUtc == null && c.HiddenUtc == null);
+
+        // Dieselbe Berechnung wie die Merge-Vorschau auf der Duplicates-Seite (vor dem Erweitern der Listen)
+        var combined = DuplicateMerger.Combine(primary, members);
+
+        // Tags/Stars: Vereinigung (nach Id), inkl. Junction-Eintraegen fuer die Auto-Detected-Anzeige
+        foreach (var dup in group)
+        {
+          foreach (var tag in dup.Tags.Where(t => primary.Tags.All(p => p.Id != t.Id)).ToList())
+          {
+            primary.Tags.Add(tag);
+            var link = dup.VideoTags?.FirstOrDefault(l => l.TagId == tag.Id);
+            if (link != null)
+              primary.VideoTags?.Add(new DbVideoTag { VideoId = primary.Id, TagId = tag.Id, IsAutoDetected = link.IsAutoDetected });
+          }
+          foreach (var star in dup.Stars.Where(s => primary.Stars.All(p => p.Id != s.Id)).ToList())
+          {
+            primary.Stars.Add(star);
+            var link = dup.VideoStars?.FirstOrDefault(l => l.StarId == star.Id);
+            if (link != null)
+              primary.VideoStars?.Add(new DbVideoStar { VideoId = primary.Id, StarId = star.Id, IsAutoDetected = link.IsAutoDetected });
+          }
+        }
+
+        // Titel (manuell gewaehlt oder Konsens), Views-Summe, gewichtetes Rating
+        primary.Title = combined.Title;
+        primary.NormalizedTitle = combined.NormalizedTitle;
+        primary.Views = combined.Views;
+        if (combined.SiteRating.HasValue)
+          primary.SiteRating = combined.SiteRating;
+      }
+
+      return groups.Sum(g => g.Count());
     }
 
     public void Dispose()
@@ -58,6 +163,13 @@ namespace vrScraper.Services
     }
 
     public Task<List<DbVideoItem>> GetVideoItems()
+    {
+      _videoLock.EnterReadLock();
+      try { return Task.FromResult(visibleItems); }
+      finally { _videoLock.ExitReadLock(); }
+    }
+
+    public Task<List<DbVideoItem>> GetAllVideoItemsIncludingMerged()
     {
       _videoLock.EnterReadLock();
       try { return Task.FromResult(videoItems); }
@@ -71,16 +183,63 @@ namespace vrScraper.Services
       finally { _videoLock.ExitReadLock(); }
     }
 
+    public async Task HideVideo(long id)
+    {
+      using (var scope = serviceProvider.CreateScope())
+      {
+        var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+        var now = DateTime.UtcNow;
+        await context.VideoItems.Where(v => v.Id == id).ExecuteUpdateAsync(s => s.SetProperty(v => v.HiddenUtc, now));
+      }
+      logger.LogInformation("Video {Id} hidden", id);
+      await RefreshVideos([id]);
+    }
+
+    public async Task UnhideVideo(long id)
+    {
+      using (var scope = serviceProvider.CreateScope())
+      {
+        var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+        await context.VideoItems.Where(v => v.Id == id).ExecuteUpdateAsync(s => s.SetProperty(v => v.HiddenUtc, (DateTime?)null));
+      }
+      logger.LogInformation("Video {Id} restored", id);
+      await RefreshVideos([id]);
+    }
+
+    public Task<List<DbVideoItem>> GetHiddenVideos()
+    {
+      _videoLock.EnterReadLock();
+      try
+      {
+        // Gemergte Kopien sind ohnehin unsichtbar - hier nur die vom User ausgeblendeten Videos/Gruppen
+        return Task.FromResult(videoItems.Where(v => v.HiddenUtc != null && v.DuplicateOfId == null)
+          .OrderByDescending(v => v.HiddenUtc).ToList());
+      }
+      finally { _videoLock.ExitReadLock(); }
+    }
+
+    public Task<DbVideoItem?> ResolveVideo(long id)
+    {
+      _videoLock.EnterReadLock();
+      try
+      {
+        var video = videoItems.FirstOrDefault(a => a.Id == id);
+        // Alte Links (z. B. von HereSphere/DeoVR zwischengespeichert) auf eine gemergte Kopie -> behaltenes Video
+        if (video?.DuplicateOfId != null)
+          video = videoItems.FirstOrDefault(a => a.Id == video.DuplicateOfId) ?? video;
+        return Task.FromResult(video);
+      }
+      finally { _videoLock.ExitReadLock(); }
+    }
+
     public async Task<List<(DbTag Tag, long Count)>> GetTagInfos()
     {
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
 
-      // Single GROUP BY on the junction table — uses the (TagId) index instead of N subqueries.
-      var counts = await context.VideoTags
-          .GroupBy(vt => vt.TagId)
-          .Select(g => new { TagId = g.Key, Count = (long)g.Count() })
-          .ToDictionaryAsync(x => x.TagId, x => x.Count);
+      // Aus den sichtbaren Videos im Speicher zaehlen: gemergte Dubletten zaehlen als eine Gruppe,
+      // deren Tags die Vereinigung aller Kopien sind
+      var counts = CountVisible(v => v.Tags.Select(t => t.Id));
 
       var tags = await context.Tags
           .Where(t => t.ApprovalStatus == DB.Models.TagApprovalStatus.Approved)
@@ -97,10 +256,7 @@ namespace vrScraper.Services
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
 
-      var counts = await context.VideoStars
-          .GroupBy(vs => vs.StarId)
-          .Select(g => new { StarId = g.Key, Count = (long)g.Count() })
-          .ToDictionaryAsync(x => x.StarId, x => x.Count);
+      var counts = CountVisible(v => v.Stars.Select(s => s.Id));
 
       var stars = await context.Stars.ToListAsync();
 
@@ -110,6 +266,16 @@ namespace vrScraper.Services
           .ToList();
     }
 
+
+    private Dictionary<long, long> CountVisible(Func<DbVideoItem, IEnumerable<long>> ids)
+    {
+      _videoLock.EnterReadLock();
+      try
+      {
+        return visibleItems.SelectMany(v => ids(v).Distinct()).GroupBy(id => id).ToDictionary(g => g.Key, g => (long)g.Count());
+      }
+      finally { _videoLock.ExitReadLock(); }
+    }
 
     public void SetPlayedVideo(DbVideoItem vid, [System.Runtime.CompilerServices.CallerMemberName] string? caller = null, string? callerSource = null)
     {
@@ -412,11 +578,32 @@ namespace vrScraper.Services
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
 
-      context.VideoItems.Remove(video);
-      await context.SaveChangesAsync();
+      // Gibt es gemergte Kopien, rueckt die beste nach und uebernimmt Like, Verlauf, Watchlists usw.
+      var promoted = await DuplicateMerger.PromoteFallbackAsync(context, id);
 
+      var entity = await context.VideoItems.FindAsync(id);
+      if (entity != null)
+      {
+        context.VideoItems.Remove(entity);
+        await context.SaveChangesAsync();
+      }
+
+      if (promoted != null)
+      {
+        logger.LogInformation("Video {Id} deleted, merged copy {Promoted} takes its place", id, promoted);
+        await ReloadVideos();
+        await serviceProvider.GetRequiredService<ITabService>().Initialize();
+        return;
+      }
+
+      // Neue Listen statt RemoveAll: wer gerade ueber die alte Liste iteriert, bekommt keine
+      // "Collection was modified"-Exception
       _videoLock.EnterWriteLock();
-      try { videoItems.RemoveAll(v => v.Id == id); }
+      try
+      {
+        videoItems = videoItems.Where(v => v.Id != id).ToList();
+        visibleItems = visibleItems.Where(v => v.Id != id).ToList();
+      }
       finally { _videoLock.ExitWriteLock(); }
 
       logger.LogInformation($"Video with ID {id} deleted");

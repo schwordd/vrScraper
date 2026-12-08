@@ -145,6 +145,7 @@ namespace vrScraper.Scrapers
           await vs.ReloadVideos();
 
           logger.LogInformation("Scraping process finished");
+          StartHashingOfNewVideos();
         }
       });
     }
@@ -938,6 +939,13 @@ namespace vrScraper.Scrapers
         video.Views = VideoDetails.Views.Value;
       if (VideoDetails.Rating.HasValue)
         video.SiteRating = VideoDetails.Rating.Value;
+      if (ParseBitrateKbps(VideoDetails.Bitrate) is { } bitrateKbps)
+        video.BitrateKbps = bitrateKbps;
+      if (VideoDetails.Width > 0 && VideoDetails.Height > 0)
+      {
+        video.Width = VideoDetails.Width;
+        video.Height = VideoDetails.Height;
+      }
 
       // Update title from structured data
       if (string.IsNullOrWhiteSpace(VideoDetails.Name) == false && VideoDetails.Name != video.Title)
@@ -969,6 +977,7 @@ namespace vrScraper.Scrapers
       {
         var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
         videoIds = await context.VideoItems
+            .WorthScraping()
             .Where(a => a.Site == SiteName)
             .OrderBy(a => a.LastScrapedUtc)
             .Select(a => a.Id)
@@ -1065,7 +1074,7 @@ namespace vrScraper.Scrapers
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
 
-      var items = await context.VideoItems
+      var items = await context.VideoItems.WorthScraping()
           .OrderByDescending(a => a.Id)
           .ToListAsync(cancellationToken);
       var itemsById = items.ToDictionary(i => i.Id);
@@ -1299,12 +1308,14 @@ namespace vrScraper.Scrapers
       var registry = serviceProvider.GetRequiredService<IScraperRegistry>();
 
       var errorItems = await context.VideoItems
+          .NotRemovedOnline()
           .Where(v => v.ErrorCount > 0)
           .ToListAsync(cancellationToken);
 
       var totalCount = errorItems.Count;
       int currentCount = 0, deadCount = 0, aliveCount = 0, unknownCount = 0;
       var aborted = false;
+      var promotedAny = false;
       const int maxConsecutiveUnknown = 5;
       var throttle = new AdaptiveThrottle(logger);
 
@@ -1326,7 +1337,18 @@ namespace vrScraper.Scrapers
           case VideoAvailability.Dead:
             deadCount++;
             throttle.RegisterSuccess();
-            context.VideoItems.Remove(item);
+            // Ohne Gruppe: loeschen. In einer Gruppe: als "online entfernt" behalten, ggf. rueckt eine Kopie nach
+            using (var deleteScope = serviceProvider.CreateScope())
+            {
+              var deleteContext = deleteScope.ServiceProvider.GetRequiredService<VrScraperContext>();
+              if (await DuplicateMerger.HandleRemovedOnlineAsync(deleteContext, item.Id) == DuplicateMerger.RemovedOnlineResult.KeptAsTombstone)
+              {
+                promotedAny = true;
+                logger.LogInformation("Dead video {Id} kept as tombstone of its duplicate group", item.Id);
+              }
+            }
+            // Im laufenden Context nicht mehr verfolgen - die Zeile wurde separat geloescht/aktualisiert
+            context.Entry(item).State = EntityState.Detached;
             break;
           case VideoAvailability.Alive:
             // Video funktioniert wieder - Fehlerzaehler zuruecksetzen statt loeschen
@@ -1358,6 +1380,8 @@ namespace vrScraper.Scrapers
 
       // Auch bei Stop die bisherigen Ergebnisse speichern
       await context.SaveChangesAsync(CancellationToken.None);
+      if (promotedAny)
+        await serviceProvider.GetRequiredService<ITabService>().Initialize();
       logger.LogInformation("Error item verification finished: {Checked}/{Total} checked, {Dead} deleted, {Alive} reset, {Unknown} kept (inconclusive){Aborted}",
         currentCount, totalCount, deadCount, aliveCount, unknownCount, aborted ? ", ABORTED" : "");
       cancellationToken.ThrowIfCancellationRequested();

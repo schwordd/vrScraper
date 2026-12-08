@@ -18,6 +18,7 @@ namespace vrScraper.DB
     public DbSet<DbDailySnapshot> DailySnapshots { get; set; }
     public DbSet<DbVideoFrameHash> VideoFrameHashes { get; set; }
     public DbSet<DbDuplicateIgnore> DuplicateIgnores { get; set; }
+    public DbSet<DbKnownPerformer> KnownPerformers { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -28,6 +29,7 @@ namespace vrScraper.DB
         entity.HasIndex(e => e.ParsedDetails);
         entity.HasIndex(e => e.Liked);
         entity.HasIndex(e => e.ErrorCount);
+        entity.HasIndex(e => e.DuplicateOfId);
       });
 
       modelBuilder.Entity<DbVrTab>()
@@ -38,6 +40,12 @@ namespace vrScraper.DB
       {
         entity.HasKey(e => new { e.VideoId, e.FrameIndex });
         entity.HasOne<DbVideoItem>().WithMany().HasForeignKey(e => e.VideoId).OnDelete(DeleteBehavior.Cascade);
+      });
+
+      modelBuilder.Entity<DbKnownPerformer>(entity =>
+      {
+        entity.HasIndex(e => new { e.Site, e.SitePerformerId }).IsUnique();
+        entity.HasIndex(e => e.Name);
       });
 
       modelBuilder.Entity<DbDuplicateIgnore>(entity =>

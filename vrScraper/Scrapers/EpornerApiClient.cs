@@ -91,6 +91,13 @@ namespace vrScraper.Scrapers
       return reply.Videos.ToDictionary(v => v.Id, v => v);
     }
 
+    /// <summary>One page of the performer directory (sorted by popularity).</summary>
+    public async Task<ApiPornstarList> GetPornstarsAsync(int page, int perPage, CancellationToken ct)
+    {
+      return await GetJsonAsync<ApiPornstarList>($"pornstars/?page={page}&per_page={perPage}", ct)
+             ?? throw new ScrapeBlockedException("Empty pornstar reply from Eporner API");
+    }
+
     private async Task<T?> GetJsonAsync<T>(string relativeUrl, CancellationToken ct)
     {
       var json = await GetStringAsync(relativeUrl, ct);
@@ -210,6 +217,22 @@ namespace vrScraper.Scrapers
   {
     [JsonPropertyName("id")] public int Id { get; set; }
     [JsonPropertyName("name")] public string Name { get; set; } = "";
+  }
+
+  public sealed class ApiPornstarList
+  {
+    [JsonPropertyName("count")] public int Count { get; set; }
+    [JsonPropertyName("total_count")] public int TotalCount { get; set; }
+    [JsonPropertyName("total_pages")] public int TotalPages { get; set; }
+    [JsonPropertyName("pornstars")] public List<ApiPornstarEntry> Pornstars { get; set; } = [];
+  }
+
+  public sealed class ApiPornstarEntry
+  {
+    [JsonPropertyName("id")] public long Id { get; set; }
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("gender")] public string? Gender { get; set; }
+    [JsonPropertyName("videos")] public int Videos { get; set; }
   }
 
   public sealed class ApiQuality

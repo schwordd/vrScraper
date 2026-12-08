@@ -2,6 +2,7 @@
 @implements IDisposable
 @using System.Globalization
 @using vrScraper.DB.Models
+@using vrScraper.Services
 @using vrScraper.Services.Models
 @inject IDuplicateService DuplicateService
 @inject IVideoService VideoService
@@ -12,7 +13,27 @@
     <div class="dup-head">
         <div>
             <h1><i class="icon-copy dup-head-icon"></i> Duplicates</h1>
-            <p>Finds re-uploads of the same video by comparing thumbnail frames - independent of title and tags. Nothing is deleted automatically.</p>
+            <p>Finds re-uploads of the same video by comparing thumbnail frames - independent of title and tags. Merging hides the copies, combines tags, views and rating, moves your likes, plays and watchlists to the kept video and keeps the copies as playback fallback.</p>
+        </div>
+    </div>
+
+    @* ---------------- Summary ---------------- *@
+    <div class="dup-kpis">
+        <div class="dup-kpi">
+            <span class="dup-kpi-value">@(_groups?.Count.ToString("N0", CultureInfo.InvariantCulture) ?? "–")</span>
+            <span class="dup-kpi-label">duplicate groups found@(_groups == null ? " (run search)" : "")@(_groups?.Count(g => g.ExtendsMergedGroup) is > 0 and var ext ? $" · {ext} extend merged groups" : "")</span>
+        </div>
+        <div class="dup-kpi">
+            <span class="dup-kpi-value">@(_groups?.Sum(g => g.Videos.Count).ToString("N0", CultureInfo.InvariantCulture) ?? "–")</span>
+            <span class="dup-kpi-label">videos in these groups</span>
+        </div>
+        <div class="dup-kpi">
+            <span class="dup-kpi-value">@_mergedGroupCount.ToString("N0", CultureInfo.InvariantCulture)</span>
+            <span class="dup-kpi-label">groups merged</span>
+        </div>
+        <div class="dup-kpi">
+            <span class="dup-kpi-value">@_mergedCopyCount.ToString("N0", CultureInfo.InvariantCulture)</span>
+            <span class="dup-kpi-label">copies hidden</span>
         </div>
     </div>
 
@@ -21,7 +42,7 @@
         <div class="dup-panel-row">
             <div class="dup-progress-text">
                 <strong>@_hashed.ToString("N0", CultureInfo.InvariantCulture)</strong> of @_total.ToString("N0", CultureInfo.InvariantCulture) videos analysed
-                <span class="dup-muted">(@ProgressPercent% · 3 frames per video)</span>
+                <span class="dup-muted">(@ProgressPercent% · new videos are analysed automatically after each scrape)</span>
             </div>
             <div class="dup-actions">
                 @if (DuplicateService.HashingInProgress)
@@ -46,112 +67,331 @@
         }
     </section>
 
-    @* ---------------- Search ---------------- *@
-    <section class="dup-panel">
-        <div class="dup-panel-row">
-            <div class="dup-search">
-                <span class="dup-label">Similarity</span>
-                <div class="dup-seg">
-                    @foreach (var (label, value) in _levels)
-                    {
-                        <button class="@(value == _maxDistance ? "active" : "")" disabled="@_searching" @onclick="() => _maxDistance = value">@label</button>
-                    }
-                </div>
-                <button class="btn btn-sm btn-primary" @onclick="Search" disabled="@(_searching || _hashed == 0)">
-                    <i class="icon-search"></i> Find duplicates
-                </button>
-            </div>
-            @if (_groups != null && !_searching)
-            {
-                <span class="dup-muted">@_groups.Count group(s) · @_groups.Sum(g => g.Videos.Count) videos</span>
-            }
-        </div>
-        @if (_hashed < _total && _hashed > 0)
-        {
-            <p class="dup-hint">Only analysed videos are compared - results grow as the analysis progresses.</p>
-        }
-    </section>
+    @* ---------------- View switch ---------------- *@
+    <div class="dup-tabs">
+        <button class="@(_view == View.Suggestions ? "active" : "")" @onclick="() => _view = View.Suggestions">Suggestions</button>
+        <button class="@(_view == View.Merged ? "active" : "")" @onclick="ShowMerged">Merged@(_merged != null ? $" ({_merged.Count})" : "")</button>
+    </div>
 
-    @if (_searching)
+    @if (_view == View.Suggestions)
     {
-        <div class="dup-loading"><div class="dup-spinner"></div><span>Comparing fingerprints…</span></div>
-    }
-    else if (_groups != null && _groups.Count == 0)
-    {
-        <div class="dup-empty"><i class="icon-circle-check"></i><span>No duplicates found at this similarity level.</span></div>
-    }
-    else if (_groups != null)
-    {
-        @foreach (var group in _groups)
-        {
-            <section class="dup-group" @key="group">
-                <div class="dup-group-head">
-                    <span class="dup-group-title">@group.Videos.Count videos · @SimilarityText(group.BestDistance)</span>
-                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => IgnoreGroup(group)"
-                            title="These are different videos - never suggest this group again.">
-                        <i class="icon-x"></i> Not duplicates
+        <section class="dup-panel">
+            <div class="dup-panel-row">
+                <div class="dup-search">
+                    <span class="dup-label">Similarity</span>
+                    <div class="dup-seg">
+                        @foreach (var (label, value) in _levels)
+                        {
+                            <button class="@(value == _maxDistance ? "active" : "")" disabled="@_busy" @onclick="() => _maxDistance = value">@label</button>
+                        }
+                    </div>
+                    <button class="btn btn-sm btn-primary" @onclick="Search" disabled="@(_busy || _hashed == 0)">
+                        <i class="icon-search"></i> Find duplicates
                     </button>
                 </div>
-                <div class="dup-members">
-                    @for (var i = 0; i < group.Videos.Count; i++)
-                    {
-                        var video = group.Videos[i];
-                        var isSuggestedKeep = i == 0;
-                        <div class="dup-card @(isSuggestedKeep ? "keep" : "")" @key="video.Id">
-                            <div class="dup-thumb">
-                                <img src="@video.Thumbnail" alt="" loading="lazy" />
-                                <span class="dup-duration">@FormatDuration(video.Duration)</span>
-                                @if (isSuggestedKeep)
+                @if (_groups != null && !_busy)
+                {
+                    <span class="dup-muted">@_groups.Count group(s) · @_groups.Sum(g => g.Videos.Count) videos</span>
+                }
+            </div>
+            <p class="dup-hint">The suggested video to keep is ranked by fps, bitrate, duration and views. "Check quality" loads fps/bitrate from the site (a few rate-limited requests).</p>
+        </section>
+
+        @if (_busy)
+        {
+            <div class="dup-loading"><div class="dup-spinner"></div><span>@_busyText</span></div>
+        }
+        else if (_groups != null && _groups.Count == 0)
+        {
+            <div class="dup-empty"><i class="icon-circle-check"></i><span>No duplicates found at this similarity level.</span></div>
+        }
+        else if (_groups != null)
+        {
+            @foreach (var group in _groups)
+            {
+                var keepId = KeepIdOf(group);
+                <section class="dup-group" @key="group">
+                    <div class="dup-group-head">
+                        <span class="dup-group-title">
+                            @if (group.ExtendsMergedGroup)
+                            {
+                                <span class="dup-extends-badge" title="One of these videos already is a merged group - merging adds the others to it">adds to merged group</span>
+                            }
+                            @group.Videos.Count videos · @SimilarityText(group.BestDistance)
+                        </span>
+                        <div class="dup-group-actions">
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => CheckQuality(group)" title="Load fps and bitrate of these videos from the site and re-rank">
+                                <i class="icon-gauge"></i> Check quality
+                            </button>
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => IgnoreGroup(group)" title="These are different videos - never suggest this group again">
+                                <i class="icon-x"></i> Not duplicates
+                            </button>
+                            <button class="btn btn-sm btn-primary" @onclick="() => Merge(group)" title="Keep the selected video, hide the others and move your data to it">
+                                <i class="icon-merge"></i> Merge
+                            </button>
+                        </div>
+                    </div>
+                    <div class="dup-group-body">
+                    <div class="dup-members">
+                        @foreach (var video in group.Videos)
+                        {
+                            var isKeep = video.Id == keepId;
+                            <div class="dup-card @(isKeep ? "keep" : "")" @key="video.Id">
+                                <div class="dup-thumb">
+                                    <img src="@video.Thumbnail" alt="" loading="lazy" />
+                                    <span class="dup-duration">@FormatDuration(video.Duration)</span>
+                                    @if (isKeep)
+                                    {
+                                        <span class="dup-keep-badge">Keep</span>
+                                    }
+                                </div>
+                                <div class="dup-frames" title="Compared frames (positions 4, 8, 12 of the video)">
+                                    @foreach (var frame in DuplicateService_Frames)
+                                    {
+                                        var url = vrScraper.Services.DuplicateService.FrameUrl(video.Thumbnail, frame);
+                                        if (url != null)
+                                        {
+                                            <img src="@url" alt="" loading="lazy" />
+                                        }
+                                    }
+                                </div>
+                                <div class="dup-card-body">
+                                    <div class="dup-title" title="@video.Title">@(video.NormalizedTitle ?? video.Title)</div>
+                                    @if (video.Stars?.Count > 0)
+                                    {
+                                        <div class="dup-stars"><i class="icon-user"></i> @string.Join(", ", video.Stars.Select(s => s.Name))</div>
+                                    }
+                                    <div class="dup-meta">
+                                        <span title="Resolution (from the video page)"><i class="icon-monitor"></i> @(DuplicateMerger.ResolutionLabel(video) ?? "?")</span>
+                                        <span title="Frames per second"><i class="icon-film"></i> @(video.Fps.HasValue ? $"{video.Fps} fps" : "? fps")</span>
+                                        <span title="Bitrate"><i class="icon-gauge"></i> @(video.BitrateKbps.HasValue ? $"{video.BitrateKbps / 1000.0:F1} Mbit/s" : "? Mbit/s")</span>
+                                        <span><i class="icon-eye"></i> @((video.Views ?? 0).ToString("N0", CultureInfo.InvariantCulture))</span>
+                                        @if (video.SiteRating.HasValue) { <span><i class="icon-star"></i> @((video.SiteRating.Value * 100).ToString("F0"))%</span> }
+                                    </div>
+                                    @if (video.Liked || video.PlayCount > 0 || video.MergedCopyCount > 0)
+                                    {
+                                        <div class="dup-meta dup-personal">
+                                            @if (video.Liked) { <span class="dup-liked"><i class="icon-heart"></i> liked</span> }
+                                            @if (video.PlayCount > 0) { <span><i class="icon-play"></i> @video.PlayCount×</span> }
+                                            @if (video.MergedCopyCount > 0) { <span><i class="icon-copy"></i> +@video.MergedCopyCount merged</span> }
+                                        </div>
+                                    }
+                                    <div class="dup-card-actions">
+                                        @if (!isKeep)
+                                        {
+                                            <button class="btn btn-sm btn-outline-success" @onclick="() => _keepChoice[group] = video.Id" title="Keep this video instead">
+                                                <i class="icon-check"></i> Keep this
+                                            </button>
+                                        }
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => _titleChoice[group] = video.NormalizedTitle ?? video.Title"
+                                                title="Use this title for the merged video">
+                                            <i class="icon-type"></i> Use title
+                                        </button>
+                                        @if (!string.IsNullOrEmpty(video.Link))
+                                        {
+                                            <a class="btn btn-sm btn-outline-secondary" href="@video.Link" target="_blank" rel="noopener noreferrer" title="Open on the site">
+                                                <i class="icon-external-link"></i>
+                                            </a>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                    @{
+                        var keepVideo = group.Videos.First(v => v.Id == keepId);
+                        var preview = DuplicateMerger.Combine(keepVideo, group.Videos, _titleChoice.GetValueOrDefault(group));
+                        var approvedTags = preview.Tags.Where(t => t.ApprovalStatus == TagApprovalStatus.Approved).Select(t => t.Name).OrderBy(n => n).ToList();
+                    }
+                    <aside class="dup-preview">
+                        <div class="dup-preview-label">After merge</div>
+                        <input class="dup-preview-title-input" value="@(preview.NormalizedTitle ?? preview.Title)" title="Edit to set your own title for the merged video"
+                               @onchange="e => SetSuggestionTitle(group, e.Value?.ToString())" />
+                        <div class="dup-preview-sub">
+                            @if (preview.TitleIsManual)
+                            {
+                                <span>chosen title · <a href="" @onclick="() => _titleChoice.Remove(group)" @onclick:preventDefault>use automatic</a></span>
+                            }
+                            else
+                            {
+                                <span>automatic title (consensus of all copies)</span>
+                            }
+                        </div>
+
+                        <div class="dup-preview-row">
+                            <span><i class="icon-monitor"></i> @(DuplicateMerger.ResolutionLabel(keepVideo) ?? "?")</span>
+                            <span><i class="icon-film"></i> @(keepVideo.Fps.HasValue ? $"{keepVideo.Fps} fps" : "? fps")</span>
+                            <span><i class="icon-gauge"></i> @(keepVideo.BitrateKbps.HasValue ? $"{keepVideo.BitrateKbps / 1000.0:F1} Mbit/s" : "? Mbit/s")</span>
+                        </div>
+                        <div class="dup-preview-row">
+                            <span><i class="icon-eye"></i> @preview.Views.ToString("N0", CultureInfo.InvariantCulture)</span>
+                            @if (preview.SiteRating.HasValue) { <span><i class="icon-star"></i> @((preview.SiteRating.Value * 100).ToString("F0"))%</span> }
+                            @if (preview.Liked) { <span class="dup-liked"><i class="icon-heart"></i> liked</span> }
+                            @if (preview.PlayCount > 0) { <span><i class="icon-play"></i> @preview.PlayCount×</span> }
+                        </div>
+                        <div class="dup-preview-row dup-muted">
+                            <span><i class="icon-copy"></i> @(preview.FallbackCopies + group.Videos.Sum(v => v.MergedCopyCount)) fallback cop@(preview.FallbackCopies + group.Videos.Sum(v => v.MergedCopyCount) == 1 ? "y" : "ies")</span>
+                        </div>
+
+                        <div class="dup-preview-section">Actresses</div>
+                        @if (preview.Stars.Count == 0)
+                        {
+                            <div class="dup-muted">none detected</div>
+                        }
+                        else
+                        {
+                            <div class="dup-chips">
+                                @foreach (var star in preview.Stars.OrderBy(s => s.Name))
                                 {
-                                    <span class="dup-keep-badge">Keep</span>
+                                    <span class="dup-chip star">@star.Name</span>
                                 }
                             </div>
+                        }
+
+                        <div class="dup-preview-section">Tags (@approvedTags.Count)</div>
+                        <div class="dup-chips">
+                            @foreach (var tag in approvedTags)
+                            {
+                                <span class="dup-chip">@tag</span>
+                            }
+                        </div>
+                    </aside>
+                    </div>
+                </section>
+            }
+        }
+    }
+    else
+    {
+        @if (_busy)
+        {
+            <div class="dup-loading"><div class="dup-spinner"></div><span>@_busyText</span></div>
+        }
+        else if (_merged == null || _merged.Count == 0)
+        {
+            <div class="dup-empty"><i class="icon-info"></i><span>Nothing merged yet.</span></div>
+        }
+        else
+        {
+            @foreach (var group in _merged)
+            {
+                <section class="dup-group" @key="group.Kept.Id">
+                    <div class="dup-group-head">
+                        <span class="dup-group-title">@(group.Kept.NormalizedTitle ?? group.Kept.Title) · @group.Copies.Count merged cop@(group.Copies.Count == 1 ? "y" : "ies")</span>
+                    </div>
+                    <div class="dup-members">
+                        <div class="dup-card keep">
+                            <div class="dup-thumb">
+                                <img src="@group.Kept.Thumbnail" alt="" loading="lazy" />
+                                <span class="dup-duration">@FormatDuration(group.Kept.Duration)</span>
+                                <span class="dup-keep-badge">Kept</span>
+                            </div>
                             <div class="dup-card-body">
-                                <div class="dup-title" title="@video.Title">@(video.NormalizedTitle ?? video.Title)</div>
-                                <div class="dup-meta">
-                                    @if (video.Liked) { <span class="dup-liked"><i class="icon-heart"></i> liked</span> }
-                                    @if (video.PlayCount > 0) { <span><i class="icon-play"></i> @video.PlayCount×</span> }
-                                    <span><i class="icon-eye"></i> @((video.Views ?? 0).ToString("N0", CultureInfo.InvariantCulture))</span>
-                                    @if (video.SiteRating.HasValue) { <span><i class="icon-star"></i> @((video.SiteRating.Value * 100).ToString("F0"))%</span> }
-                                    @if (video.AddedUTC.HasValue) { <span><i class="icon-calendar"></i> @video.AddedUTC.Value.ToLocalTime().ToString("dd.MM.yy")</span> }
+                                <div class="dup-title-edit">
+                                    <input class="dup-preview-title-input" value="@(group.Kept.NormalizedTitle ?? group.Kept.Title)" title="Edit and press Enter / leave the field to save"
+                                           @onchange="e => SetTitle(group, e.Value?.ToString())" />
                                 </div>
-                                <div class="dup-card-actions">
-                                    @if (!string.IsNullOrEmpty(video.Link))
+                                <div class="dup-preview-sub">
+                                    @if (!string.IsNullOrWhiteSpace(group.Kept.PreferredTitle))
                                     {
-                                        <a class="btn btn-sm btn-outline-secondary" href="@video.Link" target="_blank" rel="noopener noreferrer" title="Open on the site">
-                                            <i class="icon-external-link"></i>
-                                        </a>
+                                        <span>chosen title · <a href="" @onclick="() => SetTitle(group, null)" @onclick:preventDefault>use automatic</a></span>
                                     }
-                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteVideo(group, video)" title="Delete this video">
-                                        <i class="icon-trash-2"></i> Delete
-                                    </button>
+                                    else
+                                    {
+                                        <span>automatic title</span>
+                                    }
+                                </div>
+                                @if (group.Kept.Stars?.Count > 0)
+                                {
+                                    <div class="dup-stars"><i class="icon-user"></i> @string.Join(", ", group.Kept.Stars.Select(s => s.Name))</div>
+                                }
+                                <div class="dup-meta">
+                                    <span><i class="icon-monitor"></i> @(DuplicateMerger.ResolutionLabel(group.Kept) ?? "?")</span>
+                                    <span><i class="icon-film"></i> @(group.Kept.Fps.HasValue ? $"{group.Kept.Fps} fps" : "? fps")</span>
+                                    <span><i class="icon-gauge"></i> @(group.Kept.BitrateKbps.HasValue ? $"{group.Kept.BitrateKbps / 1000.0:F1} Mbit/s" : "? Mbit/s")</span>
+                                    @if (group.Kept.Liked) { <span class="dup-liked"><i class="icon-heart"></i> liked</span> }
+                                    @if (group.Kept.PlayCount > 0) { <span><i class="icon-play"></i> @group.Kept.PlayCount×</span> }
                                 </div>
                             </div>
                         </div>
-                    }
-                </div>
-            </section>
+                        @foreach (var copy in group.Copies)
+                        {
+                            <div class="dup-card merged" @key="copy.Id">
+                                <div class="dup-thumb">
+                                    <img src="@copy.Thumbnail" alt="" loading="lazy" />
+                                    <span class="dup-duration">@FormatDuration(copy.Duration)</span>
+                                    @if (copy.RemovedOnlineUtc != null)
+                                    {
+                                        <span class="dup-removed-badge" title="Removed on the site - kept only for its title, tags and actresses">removed online</span>
+                                    }
+                                </div>
+                                <div class="dup-card-body">
+                                    <div class="dup-title" title="@copy.Title">@(copy.NormalizedTitle ?? copy.Title)</div>
+                                    <div class="dup-meta">
+                                        <span><i class="icon-monitor"></i> @(DuplicateMerger.ResolutionLabel(copy) ?? "?")</span>
+                                        <span><i class="icon-film"></i> @(copy.Fps.HasValue ? $"{copy.Fps} fps" : "? fps")</span>
+                                        <span><i class="icon-gauge"></i> @(copy.BitrateKbps.HasValue ? $"{copy.BitrateKbps / 1000.0:F1} Mbit/s" : "? Mbit/s")</span>
+                                    </div>
+                                    <div class="dup-card-actions">
+                                        <button class="btn btn-sm btn-outline-success" @onclick="() => MakeKept(copy)" title="Make this copy the kept video (your data moves along)">
+                                            <i class="icon-check"></i> Make kept
+                                        </button>
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => SetTitle(group, copy.NormalizedTitle ?? copy.Title)" title="Use this copy's title for the group">
+                                            <i class="icon-type"></i> Use title
+                                        </button>
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => Unmerge(copy)" title="Show this copy again as a separate video (it starts without likes/plays)">
+                                            <i class="icon-undo-2"></i> Unmerge
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </section>
+            }
         }
     }
 </div>
 
 @code {
-    private static readonly (string Label, int Value)[] _levels = [("Strict", 6), ("Normal", 10), ("Loose", 14)];
+    private enum View { Suggestions, Merged }
 
+    private static readonly (string Label, int Value)[] _levels = [("Strict", 6), ("Normal", 10), ("Loose", 14)];
+    private static readonly int[] DuplicateService_Frames = vrScraper.Services.DuplicateService.Frames;
+
+    private View _view = View.Suggestions;
     private int _maxDistance = 10;
     private int _hashed;
     private int _total;
     private string _hashStatus = string.Empty;
-    private bool _searching;
+    private bool _busy;
+    private string _busyText = string.Empty;
     private List<DuplicateGroup>? _groups;
+    private List<MergedGroup>? _merged;
+    private readonly Dictionary<DuplicateGroup, long> _keepChoice = new();
+    private readonly Dictionary<DuplicateGroup, string> _titleChoice = new();
     private Timer? _timer;
     private bool _wasHashing;
 
+    private int _mergedGroupCount;
+    private int _mergedCopyCount;
+
     private int ProgressPercent => _total == 0 ? 0 : (int)Math.Round(_hashed * 100.0 / _total);
+
+    private async Task RefreshMergedCounts()
+    {
+        var merged = await DuplicateService.GetMergedGroups();
+        _mergedGroupCount = merged.Count;
+        _mergedCopyCount = merged.Sum(g => g.Copies.Count);
+    }
+
+    private long KeepIdOf(DuplicateGroup group) =>
+        _keepChoice.TryGetValue(group, out var id) && group.Videos.Any(v => v.Id == id) ? id : group.Videos[0].Id;
 
     protected override async Task OnInitializedAsync()
     {
         await RefreshProgress();
+        await RefreshMergedCounts();
         _timer = new Timer(_ => _ = PollAsync(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
     }
 
@@ -161,7 +401,6 @@
         if (!running && !_wasHashing) return;
 
         _hashStatus = DuplicateService.HashingStatus;
-        // Fortschritt aus der DB nur alle paar Sekunden - die Statuszeile kommt aus dem Speicher
         await RefreshProgress();
         _wasHashing = running;
         await InvokeAsync(StateHasChanged);
@@ -188,18 +427,49 @@
 
     private void StopHashing() => DuplicateService.StopHashing();
 
-    private async Task Search()
+    private async Task RunBusy(string text, Func<Task> action)
     {
-        _searching = true;
+        _busy = true;
+        _busyText = text;
         StateHasChanged();
         try
         {
-            _groups = await DuplicateService.FindDuplicates(_maxDistance);
+            await action();
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("alert", $"Failed: {ex.Message}");
         }
         finally
         {
-            _searching = false;
+            _busy = false;
         }
+    }
+
+    private Task Search() => RunBusy("Comparing fingerprints…", async () =>
+    {
+        _keepChoice.Clear();
+        _titleChoice.Clear();
+        _groups = await DuplicateService.FindDuplicates(_maxDistance);
+    });
+
+    private async Task CheckQuality(DuplicateGroup group)
+    {
+        await RunBusy("Loading fps and bitrate from the site…", async () =>
+        {
+            await DuplicateService.RefreshQuality(group.Videos.Select(v => v.Id).ToList());
+            // Mit neuen Werten neu sortieren - eine manuelle Keep-Auswahl bleibt erhalten
+            var ranked = DuplicateMerger.RankForKeep(group.Videos);
+            if (group.ExtendsMergedGroup)
+            {
+                // Bestehende Gruppe bleibt vorne (stabile ID) - sofern nicht manuell anders gewaehlt
+                var existing = ranked.Where(v => v.MergedCopyCount > 0).OrderByDescending(v => v.MergedCopyCount).First();
+                ranked.Remove(existing);
+                ranked.Insert(0, existing);
+            }
+            group.Videos.Clear();
+            group.Videos.AddRange(ranked);
+        });
     }
 
     private async Task IgnoreGroup(DuplicateGroup group)
@@ -208,18 +478,77 @@
         _groups?.Remove(group);
     }
 
-    private async Task DeleteVideo(DuplicateGroup group, DbVideoItem video)
+    private async Task Merge(DuplicateGroup group)
     {
-        var title = video.NormalizedTitle ?? video.Title;
-        if (!await JS.InvokeAsync<bool>("confirm", $"Delete \"{title}\"?"))
+        var keepId = KeepIdOf(group);
+        var others = group.Videos.Where(v => v.Id != keepId).Select(v => v.Id).ToList();
+        var title = _titleChoice.GetValueOrDefault(group);
+
+        // Sofort aus der Liste nehmen - Rueckgaengig ist jederzeit unter "Merged" moeglich
+        var index = _groups?.IndexOf(group) ?? -1;
+        _groups?.Remove(group);
+        _merged = null;
+        StateHasChanged();
+
+        try
+        {
+            await DuplicateService.MergeGroup(keepId, others, title);
+            await RefreshMergedCounts();
+        }
+        catch (Exception ex)
+        {
+            if (_groups != null && index >= 0)
+                _groups.Insert(Math.Min(index, _groups.Count), group);
+            await JS.InvokeVoidAsync("alert", $"Merge failed: {ex.Message}");
+        }
+    }
+
+    private async Task ShowMerged()
+    {
+        _view = View.Merged;
+        await RunBusy("Loading merged groups…", async () => _merged = await DuplicateService.GetMergedGroups());
+    }
+
+    private async Task MakeKept(DbVideoItem copy)
+    {
+        await RunBusy("Switching kept video…", async () =>
+        {
+            await DuplicateService.MakeKept(copy.Id);
+            _merged = await DuplicateService.GetMergedGroups();
+        });
+    }
+
+    private void SetSuggestionTitle(DuplicateGroup group, string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            _titleChoice.Remove(group);   // leer = zurueck zur Automatik
+        else
+            _titleChoice[group] = title.Trim();
+    }
+
+    private async Task SetTitle(MergedGroup group, string? title)
+    {
+        // Unveraendert gelassen -> nichts speichern
+        if (title != null && title.Trim() == (group.Kept.NormalizedTitle ?? group.Kept.Title))
+            return;
+        await RunBusy("Updating title…", async () =>
+        {
+            await DuplicateService.SetPreferredTitle(group.Kept.Id, title);
+            _merged = await DuplicateService.GetMergedGroups();
+        });
+    }
+
+    private async Task Unmerge(DbVideoItem copy)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", "Show this copy again as a separate video?\n\nLikes, plays and history stay with the kept video."))
             return;
 
-        await VideoService.DeleteVideo(video.Id);
-        group.Videos.Remove(video);
-        if (group.Videos.Count < 2)
-            _groups?.Remove(group);
-        _total = Math.Max(0, _total - 1);
-        _hashed = Math.Max(0, _hashed - 1);
+        await RunBusy("Unmerging…", async () =>
+        {
+            await DuplicateService.Unmerge(copy.Id);
+            _merged = await DuplicateService.GetMergedGroups();
+            await RefreshMergedCounts();
+        });
     }
 
     private static string SimilarityText(double distance) => distance switch
