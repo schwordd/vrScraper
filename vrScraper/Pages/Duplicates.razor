@@ -1,0 +1,237 @@
+@page "/duplicates"
+@implements IDisposable
+@using System.Globalization
+@using vrScraper.DB.Models
+@using vrScraper.Services.Models
+@inject IDuplicateService DuplicateService
+@inject IVideoService VideoService
+@inject IJSRuntime JS
+
+<div class="dup-page">
+
+    <div class="dup-head">
+        <div>
+            <h1><i class="icon-copy dup-head-icon"></i> Duplicates</h1>
+            <p>Finds re-uploads of the same video by comparing thumbnail frames - independent of title and tags. Nothing is deleted automatically.</p>
+        </div>
+    </div>
+
+    @* ---------------- Hashing ---------------- *@
+    <section class="dup-panel">
+        <div class="dup-panel-row">
+            <div class="dup-progress-text">
+                <strong>@_hashed.ToString("N0", CultureInfo.InvariantCulture)</strong> of @_total.ToString("N0", CultureInfo.InvariantCulture) videos analysed
+                <span class="dup-muted">(@ProgressPercent% · 3 frames per video)</span>
+            </div>
+            <div class="dup-actions">
+                @if (DuplicateService.HashingInProgress)
+                {
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="StopHashing">
+                        <i class="icon-square"></i> Stop
+                    </button>
+                }
+                else
+                {
+                    <button class="btn btn-sm btn-outline-primary" @onclick="StartHashing" disabled="@(_hashed >= _total && _total > 0)"
+                            title="Downloads 3 small thumbnail frames per video from the CDN and stores their fingerprints. Resumable - already analysed videos are skipped.">
+                        <i class="icon-scan"></i> Analyse thumbnails
+                    </button>
+                }
+            </div>
+        </div>
+        <div class="dup-bar"><div class="dup-bar-fill" style="width: @(ProgressPercent)%"></div></div>
+        @if (!string.IsNullOrEmpty(_hashStatus))
+        {
+            <p class="dup-status">@_hashStatus</p>
+        }
+    </section>
+
+    @* ---------------- Search ---------------- *@
+    <section class="dup-panel">
+        <div class="dup-panel-row">
+            <div class="dup-search">
+                <span class="dup-label">Similarity</span>
+                <div class="dup-seg">
+                    @foreach (var (label, value) in _levels)
+                    {
+                        <button class="@(value == _maxDistance ? "active" : "")" disabled="@_searching" @onclick="() => _maxDistance = value">@label</button>
+                    }
+                </div>
+                <button class="btn btn-sm btn-primary" @onclick="Search" disabled="@(_searching || _hashed == 0)">
+                    <i class="icon-search"></i> Find duplicates
+                </button>
+            </div>
+            @if (_groups != null && !_searching)
+            {
+                <span class="dup-muted">@_groups.Count group(s) · @_groups.Sum(g => g.Videos.Count) videos</span>
+            }
+        </div>
+        @if (_hashed < _total && _hashed > 0)
+        {
+            <p class="dup-hint">Only analysed videos are compared - results grow as the analysis progresses.</p>
+        }
+    </section>
+
+    @if (_searching)
+    {
+        <div class="dup-loading"><div class="dup-spinner"></div><span>Comparing fingerprints…</span></div>
+    }
+    else if (_groups != null && _groups.Count == 0)
+    {
+        <div class="dup-empty"><i class="icon-circle-check"></i><span>No duplicates found at this similarity level.</span></div>
+    }
+    else if (_groups != null)
+    {
+        @foreach (var group in _groups)
+        {
+            <section class="dup-group" @key="group">
+                <div class="dup-group-head">
+                    <span class="dup-group-title">@group.Videos.Count videos · @SimilarityText(group.BestDistance)</span>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => IgnoreGroup(group)"
+                            title="These are different videos - never suggest this group again.">
+                        <i class="icon-x"></i> Not duplicates
+                    </button>
+                </div>
+                <div class="dup-members">
+                    @for (var i = 0; i < group.Videos.Count; i++)
+                    {
+                        var video = group.Videos[i];
+                        var isSuggestedKeep = i == 0;
+                        <div class="dup-card @(isSuggestedKeep ? "keep" : "")" @key="video.Id">
+                            <div class="dup-thumb">
+                                <img src="@video.Thumbnail" alt="" loading="lazy" />
+                                <span class="dup-duration">@FormatDuration(video.Duration)</span>
+                                @if (isSuggestedKeep)
+                                {
+                                    <span class="dup-keep-badge">Keep</span>
+                                }
+                            </div>
+                            <div class="dup-card-body">
+                                <div class="dup-title" title="@video.Title">@(video.NormalizedTitle ?? video.Title)</div>
+                                <div class="dup-meta">
+                                    @if (video.Liked) { <span class="dup-liked"><i class="icon-heart"></i> liked</span> }
+                                    @if (video.PlayCount > 0) { <span><i class="icon-play"></i> @video.PlayCount×</span> }
+                                    <span><i class="icon-eye"></i> @((video.Views ?? 0).ToString("N0", CultureInfo.InvariantCulture))</span>
+                                    @if (video.SiteRating.HasValue) { <span><i class="icon-star"></i> @((video.SiteRating.Value * 100).ToString("F0"))%</span> }
+                                    @if (video.AddedUTC.HasValue) { <span><i class="icon-calendar"></i> @video.AddedUTC.Value.ToLocalTime().ToString("dd.MM.yy")</span> }
+                                </div>
+                                <div class="dup-card-actions">
+                                    @if (!string.IsNullOrEmpty(video.Link))
+                                    {
+                                        <a class="btn btn-sm btn-outline-secondary" href="@video.Link" target="_blank" rel="noopener noreferrer" title="Open on the site">
+                                            <i class="icon-external-link"></i>
+                                        </a>
+                                    }
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteVideo(group, video)" title="Delete this video">
+                                        <i class="icon-trash-2"></i> Delete
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+    }
+</div>
+
+@code {
+    private static readonly (string Label, int Value)[] _levels = [("Strict", 6), ("Normal", 10), ("Loose", 14)];
+
+    private int _maxDistance = 10;
+    private int _hashed;
+    private int _total;
+    private string _hashStatus = string.Empty;
+    private bool _searching;
+    private List<DuplicateGroup>? _groups;
+    private Timer? _timer;
+    private bool _wasHashing;
+
+    private int ProgressPercent => _total == 0 ? 0 : (int)Math.Round(_hashed * 100.0 / _total);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshProgress();
+        _timer = new Timer(_ => _ = PollAsync(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+    }
+
+    private async Task PollAsync()
+    {
+        var running = DuplicateService.HashingInProgress;
+        if (!running && !_wasHashing) return;
+
+        _hashStatus = DuplicateService.HashingStatus;
+        // Fortschritt aus der DB nur alle paar Sekunden - die Statuszeile kommt aus dem Speicher
+        await RefreshProgress();
+        _wasHashing = running;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshProgress()
+    {
+        try
+        {
+            (_hashed, _total) = await DuplicateService.GetHashProgress();
+        }
+        catch
+        {
+            // Anzeige ist unkritisch - naechster Poll versucht es erneut
+        }
+    }
+
+    private void StartHashing()
+    {
+        DuplicateService.StartHashing();
+        _wasHashing = true;
+        _hashStatus = "Starting...";
+    }
+
+    private void StopHashing() => DuplicateService.StopHashing();
+
+    private async Task Search()
+    {
+        _searching = true;
+        StateHasChanged();
+        try
+        {
+            _groups = await DuplicateService.FindDuplicates(_maxDistance);
+        }
+        finally
+        {
+            _searching = false;
+        }
+    }
+
+    private async Task IgnoreGroup(DuplicateGroup group)
+    {
+        await DuplicateService.IgnoreGroup(group.Videos.Select(v => v.Id).ToList());
+        _groups?.Remove(group);
+    }
+
+    private async Task DeleteVideo(DuplicateGroup group, DbVideoItem video)
+    {
+        var title = video.NormalizedTitle ?? video.Title;
+        if (!await JS.InvokeAsync<bool>("confirm", $"Delete \"{title}\"?"))
+            return;
+
+        await VideoService.DeleteVideo(video.Id);
+        group.Videos.Remove(video);
+        if (group.Videos.Count < 2)
+            _groups?.Remove(group);
+        _total = Math.Max(0, _total - 1);
+        _hashed = Math.Max(0, _hashed - 1);
+    }
+
+    private static string SimilarityText(double distance) => distance switch
+    {
+        < 1 => "identical frames",
+        <= 5 => "nearly identical",
+        <= 10 => "very similar",
+        _ => "similar"
+    };
+
+    private static string FormatDuration(TimeSpan d) =>
+        d.TotalHours >= 1 ? d.ToString(@"h\:mm\:ss") : d.ToString(@"m\:ss");
+
+    public void Dispose() => _timer?.Dispose();
+}

@@ -113,6 +113,7 @@ namespace vrScraper
       builder.Services.AddOpenApi();
       builder.Services.AddSingleton<IVideoService, VideoService>();
       builder.Services.AddSingleton<IStreamSourceCache, StreamSourceCache>();
+      builder.Services.AddSingleton<IDuplicateService, DuplicateService>();
       builder.Services.AddSingleton<IEpornerScraper, EpornerScraper>();
       builder.Services.AddSingleton<IVideoScraper>(sp => sp.GetRequiredService<IEpornerScraper>());
       builder.Services.AddSingleton<IXhamsterVrScraper, XhamsterVrScraper>();

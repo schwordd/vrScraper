@@ -16,6 +16,8 @@ namespace vrScraper.DB
     public DbSet<DbPlaybackEvent> PlaybackEvents { get; set; }
     public DbSet<DbVideoEngagement> VideoEngagements { get; set; }
     public DbSet<DbDailySnapshot> DailySnapshots { get; set; }
+    public DbSet<DbVideoFrameHash> VideoFrameHashes { get; set; }
+    public DbSet<DbDuplicateIgnore> DuplicateIgnores { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -30,6 +32,20 @@ namespace vrScraper.DB
 
       modelBuilder.Entity<DbVrTab>()
         .HasIndex(e => new { e.Type, e.Active });
+
+      // Thumbnail hashes for duplicate detection - deleted together with the video
+      modelBuilder.Entity<DbVideoFrameHash>(entity =>
+      {
+        entity.HasKey(e => new { e.VideoId, e.FrameIndex });
+        entity.HasOne<DbVideoItem>().WithMany().HasForeignKey(e => e.VideoId).OnDelete(DeleteBehavior.Cascade);
+      });
+
+      modelBuilder.Entity<DbDuplicateIgnore>(entity =>
+      {
+        entity.HasKey(e => new { e.VideoIdA, e.VideoIdB });
+        entity.HasOne<DbVideoItem>().WithMany().HasForeignKey(e => e.VideoIdA).OnDelete(DeleteBehavior.Cascade);
+        entity.HasOne<DbVideoItem>().WithMany().HasForeignKey(e => e.VideoIdB).OnDelete(DeleteBehavior.Cascade);
+      });
 
       // VideoEngagement 1:1 with VideoItem (shared primary key)
       modelBuilder.Entity<DbVideoEngagement>()

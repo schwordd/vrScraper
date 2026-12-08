@@ -1,0 +1,460 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using vrScraper.DB;
+using vrScraper.DB.Models;
+using vrScraper.Services.Interfaces;
+using vrScraper.Services.Models;
+
+namespace vrScraper.Services
+{
+  /// <summary>
+  /// Duplicate detection via perceptual hashes of thumbnail frames.
+  /// Eporner offers 15 frames per video spread over its runtime; a re-upload of the same video has nearly
+  /// identical frames at the same positions - independent of title, tags or the chosen preview image.
+  /// </summary>
+  public class DuplicateService(ILogger<DuplicateService> logger, IServiceProvider serviceProvider, IVideoService videoService) : IDuplicateService
+  {
+    private const string Site = "eporner.com";
+
+    /// <summary>Frames that are hashed per video (small size, ~5 KB each).</summary>
+    public static readonly int[] Frames = [4, 8, 12];
+
+    /// <summary>Parallel downloads - the CDN handles hundreds of thumbnails per second from a browser.</summary>
+    private const int Workers = 6;
+    private const int MaxDelayMs = 60_000;
+    private const int MaxConsecutiveFailures = 10;
+    private const int FlushEvery = 100;
+
+    // .../thumbs/static4/1/19/191/19197556/5_240.jpg -> base ".../19197556/"
+    private static readonly Regex ThumbPattern = new(@"^(?<base>https?://[^?#]+/\d+/)\d+(?:_\d+)?\.jpg$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly HttpClient ImageClient = CreateImageClient();
+
+    private bool _hashingInProgress;
+    private string _hashingStatus = string.Empty;
+    private CancellationTokenSource? _cts;
+
+    public bool HashingInProgress => _hashingInProgress;
+    public string HashingStatus => _hashingStatus;
+
+    private static HttpClient CreateImageClient()
+    {
+      var client = new HttpClient(ResilientHttp.CreateHandler()) { Timeout = TimeSpan.FromSeconds(20) };
+      client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36");
+      client.DefaultRequestHeaders.Accept.ParseAdd("image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
+      client.DefaultRequestHeaders.Referrer = new Uri("https://www.eporner.com/");
+      return client;
+    }
+
+    /// <summary>URL of a frame in the small size, derived from the stored thumbnail URL.</summary>
+    public static string? FrameUrl(string? thumbnail, int frame)
+    {
+      if (string.IsNullOrEmpty(thumbnail)) return null;
+      var m = ThumbPattern.Match(thumbnail);
+      return m.Success ? $"{m.Groups["base"].Value}{frame}.jpg" : null;
+    }
+
+    // ------------------------------------------------------------------ hashing
+
+    public void StartHashing()
+    {
+      if (_hashingInProgress) return;
+      _hashingInProgress = true;
+      _cts?.Dispose();
+      _cts = new CancellationTokenSource();
+      var token = _cts.Token;
+      _hashingStatus = "Starting...";
+
+      Task.Run(async () =>
+      {
+        try
+        {
+          await RunHashing(token);
+        }
+        catch (OperationCanceledException)
+        {
+          logger.LogInformation("Thumbnail hashing stopped");
+        }
+        catch (Exception ex)
+        {
+          logger.LogError(ex, "Thumbnail hashing failed");
+          _hashingStatus = $"⚠ Hashing failed: {ex.Message}";
+          await Task.Delay(8000, CancellationToken.None);
+        }
+        finally
+        {
+          _hashingInProgress = false;
+          _hashingStatus = string.Empty;
+        }
+      });
+    }
+
+    public void StopHashing() => _cts?.Cancel();
+
+    private enum FetchResult { Ok, NotFound, Throttled, Failed }
+
+    private async Task RunHashing(CancellationToken ct)
+    {
+      List<(long Id, string? Thumbnail)> todo;
+      using (var scope = serviceProvider.CreateScope())
+      {
+        var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+        todo = (await context.VideoItems.AsNoTracking()
+            .Where(v => v.Site == Site && v.FramesHashedUtc == null)
+            .OrderByDescending(v => v.Id)
+            .Select(v => new { v.Id, v.Thumbnail })
+            .ToListAsync(ct))
+          .Select(v => (v.Id, v.Thumbnail)).ToList();
+      }
+
+      logger.LogInformation("Thumbnail hashing: {Count} videos to process with {Workers} workers", todo.Count, Workers);
+
+      var queue = new ConcurrentQueue<(long Id, string? Thumbnail)>(todo);
+      var stateLock = new object();
+      var flushGate = new SemaphoreSlim(1, 1);
+      var pendingHashes = new List<DbVideoFrameHash>();
+      var pendingDone = new List<long>();
+      int done = 0, hashedVideos = 0, noImage = 0, retryLater = 0;
+      int consecutiveThrottled = 0, consecutiveFailed = 0;
+      var backoffMs = 0.0;                    // gemeinsame Pause nach Drosselung/Fehlern
+      var pauseUntil = DateTime.MinValue;     // alle Worker warten bis dahin
+      string? abortReason = null;
+
+      using var abortCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+      var token = abortCts.Token;
+
+      async Task FlushPendingAsync(bool force)
+      {
+        List<DbVideoFrameHash> hashes;
+        List<long> doneIds;
+        lock (stateLock)
+        {
+          if (pendingDone.Count == 0 || (!force && pendingDone.Count < FlushEvery)) return;
+          hashes = [.. pendingHashes];
+          doneIds = [.. pendingDone];
+          pendingHashes.Clear();
+          pendingDone.Clear();
+        }
+        await flushGate.WaitAsync(CancellationToken.None);
+        try { await FlushAsync(hashes, doneIds); }
+        finally { flushGate.Release(); }
+      }
+
+      void RegisterOutcome(FetchResult result)
+      {
+        lock (stateLock)
+        {
+          switch (result)
+          {
+            case FetchResult.Ok:
+            case FetchResult.NotFound:
+              consecutiveThrottled = consecutiveFailed = 0;
+              backoffMs = backoffMs < 500 ? 0 : backoffMs * 0.8;
+              return;
+            case FetchResult.Throttled:
+              consecutiveThrottled++;
+              backoffMs = Math.Min(MaxDelayMs, Math.Max(2000, backoffMs * 2));
+              logger.LogWarning("Thumbnail CDN throttling - all workers pause {Delay} ms", (int)backoffMs);
+              break;
+            default:
+              consecutiveFailed++;
+              backoffMs = Math.Min(MaxDelayMs, Math.Max(1000, backoffMs * 1.5));
+              break;
+          }
+          pauseUntil = DateTime.UtcNow.AddMilliseconds(backoffMs);
+          if (consecutiveThrottled >= MaxConsecutiveFailures || consecutiveFailed >= MaxConsecutiveFailures)
+          {
+            abortReason ??= consecutiveThrottled >= MaxConsecutiveFailures ? "CDN rate limit" : "CDN not reachable";
+            abortCts.Cancel();
+          }
+        }
+      }
+
+      async Task Worker()
+      {
+        while (!token.IsCancellationRequested && queue.TryDequeue(out var item))
+        {
+          var (id, thumbnail) = item;
+          var current = Interlocked.Increment(ref done);
+          _hashingStatus = $"Hashing thumbnails: {current}/{todo.Count} - Ok: {hashedVideos}, Dead: {noImage}, Errors: {retryLater}";
+
+          if (FrameUrl(thumbnail, Frames[0]) == null)
+          {
+            // Kein auswertbares Thumbnail-Format - nicht wieder versuchen
+            Interlocked.Increment(ref noImage);
+            lock (stateLock) pendingDone.Add(id);
+            continue;
+          }
+
+          var hashes = new List<DbVideoFrameHash>();
+          var postpone = false;
+          foreach (var frame in Frames)
+          {
+            DateTime waitUntil;
+            lock (stateLock) waitUntil = pauseUntil;
+            var wait = waitUntil - DateTime.UtcNow;
+            if (wait > TimeSpan.Zero)
+              await Task.Delay(wait, token);
+
+            var (result, bytes) = await FetchAsync(FrameUrl(thumbnail, frame)!, token);
+            RegisterOutcome(result);
+
+            if (result == FetchResult.Ok)
+            {
+              long? hash = null;
+              try
+              {
+                hash = PerceptualHash.Compute(bytes!);
+              }
+              catch (Exception ex)
+              {
+                // Ein kaputtes Bild darf nie den ganzen Lauf beenden
+                logger.LogWarning("Could not hash frame {Frame} of video {Id}: {Message}", frame, id, ex.Message);
+              }
+              if (hash.HasValue)
+                hashes.Add(new DbVideoFrameHash { VideoId = id, FrameIndex = frame, Hash = hash.Value });
+            }
+            else if (result != FetchResult.NotFound)
+            {
+              postpone = true; // naechster Lauf versucht dieses Video erneut
+              break;
+            }
+          }
+
+          if (postpone)
+          {
+            Interlocked.Increment(ref retryLater);
+            continue;
+          }
+
+          if (hashes.Count > 0)
+            Interlocked.Increment(ref hashedVideos);
+          else
+            Interlocked.Increment(ref noImage);
+          lock (stateLock)
+          {
+            pendingHashes.AddRange(hashes);
+            pendingDone.Add(id);
+          }
+          await FlushPendingAsync(force: false);
+        }
+      }
+
+      try
+      {
+        await Task.WhenAll(Enumerable.Range(0, Workers).Select(_ => Task.Run(Worker, CancellationToken.None)));
+      }
+      catch (OperationCanceledException) when (abortReason != null || ct.IsCancellationRequested)
+      {
+        // Abbruch (Stop oder Drosselung) - Ergebnisse werden unten gesichert
+      }
+      finally
+      {
+        // Auch bei Stop/Fehler: bisherige Ergebnisse sichern
+        await FlushPendingAsync(force: true);
+      }
+
+      if (abortReason != null)
+      {
+        logger.LogWarning("Thumbnail hashing aborted: {Reason}", abortReason);
+        _hashingStatus = $"⚠ Aborted ({abortReason}) after {done}/{todo.Count} - progress is saved, start again later";
+        await Task.Delay(8000, CancellationToken.None);
+        return;
+      }
+      ct.ThrowIfCancellationRequested();
+
+      logger.LogInformation("Thumbnail hashing finished: {Hashed} hashed, {NoImage} without image, {Retry} to retry", hashedVideos, noImage, retryLater);
+      _hashingStatus = $"✓ Hashing finished - Ok: {hashedVideos}, Dead: {noImage}, Errors: {retryLater}";
+      await Task.Delay(5000, CancellationToken.None);
+    }
+
+    private static async Task<(FetchResult, byte[]?)> FetchAsync(string url, CancellationToken ct)
+    {
+      try
+      {
+        using var response = await ImageClient.GetAsync(url, ct);
+        if (response.IsSuccessStatusCode)
+          return (FetchResult.Ok, await response.Content.ReadAsByteArrayAsync(ct));
+        return response.StatusCode switch
+        {
+          HttpStatusCode.NotFound or HttpStatusCode.Gone => (FetchResult.NotFound, null),
+          HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable => (FetchResult.Throttled, null),
+          _ => (FetchResult.Failed, null)
+        };
+      }
+      catch (OperationCanceledException) when (ct.IsCancellationRequested)
+      {
+        throw;
+      }
+      catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+      {
+        return (FetchResult.Failed, null);
+      }
+    }
+
+    private async Task FlushAsync(List<DbVideoFrameHash> hashes, List<long> doneIds)
+    {
+      if (doneIds.Count == 0) return;
+
+      using var scope = serviceProvider.CreateScope();
+      var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+      await using var tx = await context.Database.BeginTransactionAsync();
+
+      // Falls ein frueherer, abgebrochener Lauf schon Hashes fuer diese Videos geschrieben hat
+      await context.VideoFrameHashes.Where(h => doneIds.Contains(h.VideoId)).ExecuteDeleteAsync();
+      context.VideoFrameHashes.AddRange(hashes);
+      await context.SaveChangesAsync();
+
+      var now = DateTime.UtcNow;
+      await context.VideoItems.Where(v => doneIds.Contains(v.Id))
+        .ExecuteUpdateAsync(s => s.SetProperty(v => v.FramesHashedUtc, now));
+
+      await tx.CommitAsync();
+      hashes.Clear();
+      doneIds.Clear();
+    }
+
+    public async Task<(int Hashed, int Total)> GetHashProgress()
+    {
+      using var scope = serviceProvider.CreateScope();
+      var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+      var total = await context.VideoItems.CountAsync(v => v.Site == Site);
+      var hashed = await context.VideoItems.CountAsync(v => v.Site == Site && v.FramesHashedUtc != null);
+      return (hashed, total);
+    }
+
+    // ------------------------------------------------------------------ duplicate search
+
+    public async Task<List<DuplicateGroup>> FindDuplicates(int maxDistance, CancellationToken ct = default)
+    {
+      List<DbVideoFrameHash> allHashes;
+      HashSet<(long, long)> ignored;
+      using (var scope = serviceProvider.CreateScope())
+      {
+        var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+        allHashes = await context.VideoFrameHashes.AsNoTracking().ToListAsync(ct);
+        ignored = (await context.DuplicateIgnores.AsNoTracking().Select(i => new { i.VideoIdA, i.VideoIdB }).ToListAsync(ct))
+          .Select(i => (i.VideoIdA, i.VideoIdB)).ToHashSet();
+      }
+
+      var videos = (await videoService.GetVideoItems()).ToDictionary(v => v.Id);
+
+      // Pro Video ein festes Array [Frame 4, 8, 12]
+      var byVideo = allHashes
+        .Where(h => videos.ContainsKey(h.VideoId))
+        .GroupBy(h => h.VideoId)
+        .Select(g =>
+        {
+          var arr = new long[Frames.Length];
+          var mask = 0;
+          foreach (var h in g)
+          {
+            var idx = Array.IndexOf(Frames, h.FrameIndex);
+            if (idx < 0) continue;
+            arr[idx] = h.Hash;
+            mask |= 1 << idx;
+          }
+          return (Id: g.Key, Hashes: arr, Mask: mask, Seconds: videos[g.Key].Duration.TotalSeconds);
+        })
+        .Where(x => x.Mask != 0)
+        .ToArray();
+
+      return await Task.Run(() =>
+      {
+        var pairs = new ConcurrentBag<(int A, int B, double AvgDistance)>();
+        Parallel.For(0, byVideo.Length, new ParallelOptions { CancellationToken = ct }, i =>
+        {
+          var a = byVideo[i];
+          for (var j = i + 1; j < byVideo.Length; j++)
+          {
+            var b = byVideo[j];
+
+            // Laufzeit muss passen (+-20 %) - unterschiedlich lange Teile desselben Drehs sind keine Dubletten
+            if (a.Seconds > 0 && b.Seconds > 0 && Math.Max(a.Seconds, b.Seconds) / Math.Min(a.Seconds, b.Seconds) > 1.2)
+              continue;
+
+            var common = a.Mask & b.Mask;
+            if (common == 0) continue;
+
+            int compared = 0, matched = 0, distSum = 0;
+            for (var f = 0; f < Frames.Length; f++)
+            {
+              if ((common & (1 << f)) == 0) continue;
+              compared++;
+              var d = PerceptualHash.Distance(a.Hashes[f], b.Hashes[f]);
+              if (d <= maxDistance)
+              {
+                matched++;
+                distSum += d;
+              }
+            }
+
+            // Mindestens 2 uebereinstimmende Frames - oder 1, wenn nur einer vergleichbar ist (dann strenger)
+            var isMatch = compared >= 2
+              ? matched >= 2
+              : matched == 1 && distSum <= maxDistance / 2;
+            if (!isMatch) continue;
+
+            var key = a.Id < b.Id ? (a.Id, b.Id) : (b.Id, a.Id);
+            if (ignored.Contains(key)) continue;
+
+            pairs.Add((i, j, (double)distSum / matched));
+          }
+        });
+
+        // Paare zu Gruppen zusammenfassen (Union-Find)
+        var parent = Enumerable.Range(0, byVideo.Length).ToArray();
+        int Find(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
+        var best = new Dictionary<int, double>();
+        foreach (var (a, b, dist) in pairs)
+        {
+          var ra = Find(a);
+          var rb = Find(b);
+          if (ra != rb) parent[ra] = rb;
+        }
+        foreach (var (a, _, dist) in pairs)
+        {
+          var root = Find(a);
+          best[root] = best.TryGetValue(root, out var cur) ? Math.Min(cur, dist) : dist;
+        }
+
+        return pairs
+          .SelectMany(p => new[] { p.A, p.B })
+          .Distinct()
+          .GroupBy(Find)
+          .Select(g => new DuplicateGroup
+          {
+            Videos = g.Select(i => videos[byVideo[i].Id])
+              .OrderByDescending(v => v.Liked)
+              .ThenByDescending(v => v.PlayCount)
+              .ThenByDescending(v => v.Views ?? 0)
+              .ToList(),
+            BestDistance = best[g.Key]
+          })
+          .OrderBy(g => g.BestDistance)
+          .ThenByDescending(g => g.Videos.Count)
+          .ToList();
+      }, ct);
+    }
+
+    public async Task IgnoreGroup(IReadOnlyList<long> videoIds)
+    {
+      using var scope = serviceProvider.CreateScope();
+      var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+      var existing = (await context.DuplicateIgnores.AsNoTracking()
+          .Where(i => videoIds.Contains(i.VideoIdA) && videoIds.Contains(i.VideoIdB))
+          .Select(i => new { i.VideoIdA, i.VideoIdB }).ToListAsync())
+        .Select(i => (i.VideoIdA, i.VideoIdB)).ToHashSet();
+
+      var ids = videoIds.Distinct().OrderBy(i => i).ToList();
+      for (var i = 0; i < ids.Count; i++)
+        for (var j = i + 1; j < ids.Count; j++)
+          if (!existing.Contains((ids[i], ids[j])))
+            context.DuplicateIgnores.Add(new DbDuplicateIgnore { VideoIdA = ids[i], VideoIdB = ids[j], CreatedUtc = DateTime.UtcNow });
+
+      await context.SaveChangesAsync();
+    }
+  }
+}

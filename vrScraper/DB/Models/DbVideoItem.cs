@@ -33,6 +33,9 @@ namespace vrScraper.DB.Models
 
     public DateTime? AddedUTC { get; set; }
 
+    /// <summary>When the thumbnail frames were hashed for duplicate detection (null = not yet).</summary>
+    public DateTime? FramesHashedUtc { get; set; }
+
     public virtual List<DbTag> Tags { get; set; }
     public virtual List<DbStar> Stars { get; set; }
 
