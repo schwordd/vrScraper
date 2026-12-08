@@ -21,12 +21,6 @@
     margin-bottom: 2rem;
 }
 
-.login-logo {
-    width: 120px;
-    height: auto;
-    margin-bottom: 1.5rem;
-}
-
 .login-title {
     color: var(--color-text, #0f172a);
     font-weight: var(--font-weight-bold, 700);
