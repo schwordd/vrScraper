@@ -18,10 +18,21 @@ namespace vrScraper.Services
     /// Minimum gap between two request starts per host, shared by ALL clients of the app (API, pages,
     /// stream lookups, proxy). Sites rate-limit by request density over time - bursts trigger IP blocks.
     /// </summary>
-    private static readonly Dictionary<string, TimeSpan> MinIntervalPerHost = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, TimeSpan> MinIntervalPerHost = new(StringComparer.OrdinalIgnoreCase)
     {
-      ["www.eporner.com"] = TimeSpan.FromMilliseconds(1500),
+      ["www.eporner.com"] = TimeSpan.FromMilliseconds(DefaultEpornerIntervalMs),
     };
+
+    /// <summary>Default gap between requests to www.eporner.com (setting <see cref="EpornerIntervalSettingKey"/>).</summary>
+    public const int DefaultEpornerIntervalMs = 2000;
+    public const string EpornerIntervalSettingKey = "Site:eporner.com:RequestIntervalMs";
+
+    /// <summary>Changes the gap for a host at runtime (from the settings) - applies to the next request.</summary>
+    public static void SetMinInterval(string host, TimeSpan interval) =>
+      MinIntervalPerHost[host] = interval < TimeSpan.FromMilliseconds(250) ? TimeSpan.FromMilliseconds(250) : interval;
+
+    public static TimeSpan GetMinInterval(string host) =>
+      MinIntervalPerHost.TryGetValue(host, out var i) ? i : TimeSpan.Zero;
 
     public static HttpMessageHandler CreateHandler(bool decompress = true, bool allowAutoRedirect = true, int maxRedirects = 5, bool useCookies = false)
       => new HostRateLimitHandler(CreateSocketsHandler(decompress, allowAutoRedirect, maxRedirects, useCookies));

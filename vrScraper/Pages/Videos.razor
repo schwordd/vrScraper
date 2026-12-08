@@ -550,16 +550,11 @@
             {
                 // Best unwatched: filter unwatched and sort by Bayesian Average
                 var allUnwatched = filteredItems.Where(v => v.PlayCount == 0).ToList();
-                var k = 16000; // Tuning-Parameter
-                var ratedItems = items.Where(a => a.SiteRating.HasValue);
-                var averageRating = ratedItems.Any() ? ratedItems.Average(a => a.SiteRating) : 0.5;
-
+                var mean = vrScraper.Services.RatingScore.Mean(items);
                 sortedItems = allUnwatched
-                    .Where(a => a.Views.HasValue && a.SiteRating.HasValue)
-                    .OrderByDescending(a =>
-                        ((a.Views!.Value / (double)(a.Views.Value + k)) * a.SiteRating!.Value) +
-                        ((k / (double)(a.Views.Value + k)) * averageRating)
-                    )
+                    .Where(a => a.SiteRating.HasValue)
+                    .OrderByDescending(a => vrScraper.Services.RatingScore.Weighted(a, mean))
+                    .ThenByDescending(a => a.Views ?? 0)
                     .ToList();
             }
             else if (_currentSortOption == "recommended")
@@ -584,15 +579,16 @@
             }
             else
             {
+                var ratingMean = vrScraper.Services.RatingScore.Mean(items);
                 sortedItems = filteredItems
                     .OrderByDescending(v => _currentSortOption switch
                     {
-                        "latest" => (double)v.Id,
-                        "rating" => v.SiteRating ?? 0,
+                        "latest" => (double)(v.ReleasedUtc ?? DateTime.MinValue).Ticks,
+                        "rating" => vrScraper.Services.RatingScore.Weighted(v, ratingMean),
                         "playtime" => v.PlayDurationEst.TotalSeconds,
                         "playcount" => v.PlayCount,
                         "views" => v.Views ?? 0,
-                        _ => (double)v.Id
+                        _ => (double)(v.ReleasedUtc ?? DateTime.MinValue).Ticks
                     })
                     .ToList();
             }

@@ -21,6 +21,24 @@ namespace vrScraper.Services
         this._settings = items;
       }
       logger.LogInformation("all settings loaded ({items} settings)", items.Count);
+      foreach (var s in items)
+        ApplyRuntimeSetting(s.Key, s.Value);
+    }
+
+    /// <summary>Settings that act on static runtime state - applied at startup and on every change.</summary>
+    private void ApplyRuntimeSetting(string key, string? value)
+    {
+      if (key == ResilientHttp.EpornerIntervalSettingKey
+          && double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ms) && ms > 0)
+      {
+        ResilientHttp.SetMinInterval("www.eporner.com", TimeSpan.FromMilliseconds(ms));
+        logger.LogInformation("Request gap for www.eporner.com: {Ms} ms", ms);
+      }
+      else if (key == RatingScore.PriorVotesSettingKey
+          && double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var votes) && votes > 0)
+      {
+        RatingScore.PriorVotes = votes;
+      }
     }
 
     public Task<List<DbSetting>> GetAllSettings()
@@ -65,6 +83,7 @@ namespace vrScraper.Services
           _settings.Add(dbSetting);
         }
         logger.LogInformation("Created new setting '{Key}'", setting.Key);
+        ApplyRuntimeSetting(setting.Key, setting.Value);
         return setting;
       }
 
@@ -80,6 +99,7 @@ namespace vrScraper.Services
         }
       }
 
+      ApplyRuntimeSetting(setting.Key, setting.Value);
       return setting;
     }
 

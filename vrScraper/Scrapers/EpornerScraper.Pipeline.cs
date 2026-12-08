@@ -12,8 +12,11 @@ namespace vrScraper.Scrapers
   /// </summary>
   public partial class EpornerScraper
   {
-    /// <summary>Seconds per video of the full refresh (API + page request through the 1.5 s host gate).</summary>
-    public const double FullRefreshSecondsPerVideo = 3.2;
+    /// <summary>Seconds per request to www.eporner.com: the configured gap plus a little processing.</summary>
+    public static double SecondsPerRequest => vrScraper.Services.ResilientHttp.GetMinInterval("www.eporner.com").TotalSeconds + 0.2;
+
+    /// <summary>Seconds per video of the full refresh (API + page request through the host gate).</summary>
+    public static double FullRefreshSecondsPerVideo => 2 * SecondsPerRequest;
 
     private string _pipelineStep = string.Empty;
     public string PipelineStep => _pipelineStep;
@@ -240,6 +243,7 @@ namespace vrScraper.Scrapers
             Title = api.Title ?? string.Empty,
             Views = api.Views,
             Fps = api.Quality?.Fps > 0 ? api.Quality.Fps : null,
+            UploadedUtc = api.AddedUtc,
             ParsedDetails = false,
             AddedUTC = DateTime.UtcNow
           });
@@ -321,6 +325,8 @@ namespace vrScraper.Scrapers
           _currentVideoTitle = video.Title;
           if (api?.Quality?.Fps > 0)
             video.Fps = api.Quality.Fps;
+          if (api?.AddedUtc is { } uploaded)
+            video.UploadedUtc = uploaded; // die Seite liefert es ebenfalls (JSON-LD), API als Absicherung
 
           await ParseDetails(video, itemContext, ct); // speichert auch FPS (gleicher Context)
           if (titleNormService != null)

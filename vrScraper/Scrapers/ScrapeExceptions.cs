@@ -4,7 +4,9 @@ namespace vrScraper.Scrapers
   /// The site answered 404/410 for a video page: the video is gone for good.
   /// </summary>
   public class VideoNotFoundException(string url, int statusCode)
-    : Exception($"Video page not found (HTTP {statusCode}): {url}")
+    : Exception(statusCode == 200
+        ? $"Video deleted on the site (page shows removal notice): {url}"
+        : $"Video page not found (HTTP {statusCode}): {url}")
   {
     public string Url { get; } = url;
     public int StatusCode { get; } = statusCode;

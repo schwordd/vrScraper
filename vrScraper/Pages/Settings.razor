@@ -11,6 +11,7 @@
 @inject ISettingService SettingService
 @inject IScraperRegistry ScraperRegistry
 @inject IJSRuntime JSRuntime
+@inject ITabService TabService
 
 <h3>Settings</h3>
 
@@ -124,6 +125,31 @@
                     }
                 </tbody>
             </table>
+        </div>
+    </div>
+
+    <!-- Scraping speed and rating weight -->
+    <div class="settings-section">
+        <h5 class="section-title">
+            <i class="icon-gauge me-2"></i>
+            Speed &amp; rating
+        </h5>
+        <div class="tuning-grid">
+            <label for="reqGap">Pause between requests to eporner.com</label>
+            <div class="tuning-input">
+                <input id="reqGap" type="number" class="form-control form-control-sm" min="0.25" max="30" step="0.25"
+                       value="@_requestGapSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)" @onchange="OnRequestGapChanged" />
+                <span>seconds</span>
+            </div>
+            <small class="tuning-hint">Applies to all scrapes immediately. Too fast gets this IP blocked for a while (default 2).</small>
+
+            <label for="priorVotes">Rating weight</label>
+            <div class="tuning-input">
+                <input id="priorVotes" type="number" class="form-control form-control-sm" min="1" max="1000" step="1"
+                       value="@_priorVotes.ToString(System.Globalization.CultureInfo.InvariantCulture)" @onchange="OnPriorVotesChanged" />
+                <span>votes</span>
+            </div>
+            <small class="tuning-hint">Below this many votes a site rating is pulled towards the average, above it counts mostly as is (default 20). Used for rating sorts, "best" lists and HereSphere stars.</small>
         </div>
     </div>
 
@@ -314,6 +340,11 @@
     private async Task LoadSettings()
     {
         AllSettings = (await SettingService.GetAllSettings()).ToList();
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        _requestGapSeconds = double.TryParse(AllSettings.FirstOrDefault(s => s.Key == ResilientHttp.EpornerIntervalSettingKey)?.Value,
+            System.Globalization.NumberStyles.Float, inv, out var ms) && ms > 0 ? ms / 1000.0 : ResilientHttp.DefaultEpornerIntervalMs / 1000.0;
+        _priorVotes = double.TryParse(AllSettings.FirstOrDefault(s => s.Key == RatingScore.PriorVotesSettingKey)?.Value,
+            System.Globalization.NumberStyles.Float, inv, out var pv) && pv > 0 ? pv : RatingScore.DefaultPriorVotes;
     }
 
     // Persist UI defaults for any per-site setting that has never been written to the DB.
@@ -341,6 +372,24 @@
         if (AllSettings.Any(s => s.Key == fullKey)) return false;
         await SettingService.SaveSetting(fullKey, defaultValue);
         return true;
+    }
+
+    private double _requestGapSeconds = ResilientHttp.DefaultEpornerIntervalMs / 1000.0;
+    private double _priorVotes = RatingScore.DefaultPriorVotes;
+
+    private async Task OnRequestGapChanged(ChangeEventArgs e)
+    {
+        if (!double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s)) return;
+        _requestGapSeconds = Math.Clamp(s, 0.25, 30);
+        await SettingService.SaveSetting(ResilientHttp.EpornerIntervalSettingKey, ((int)(_requestGapSeconds * 1000)).ToString());
+    }
+
+    private async Task OnPriorVotesChanged(ChangeEventArgs e)
+    {
+        if (!double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v)) return;
+        _priorVotes = Math.Clamp(v, 1, 1000);
+        await SettingService.SaveSetting(RatingScore.PriorVotesSettingKey, _priorVotes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        await TabService.Initialize(); // Tab-Listen neu sortieren
     }
 
     // Password change fields

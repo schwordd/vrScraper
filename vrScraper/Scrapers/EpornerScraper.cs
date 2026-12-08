@@ -387,7 +387,7 @@ namespace vrScraper.Scrapers
         logger.LogInformation($"Parsing details (tags and artists) of {newInsertions.Count} new videos...this will take a while");
 
         // Etwas zuegiger als der Rescrape (neue Videos sind meist nur eine Handvoll), aber mit Backoff
-        var throttle = new AdaptiveThrottle(logger, speedFactor: 0.5, minDelayMs: 1000);
+        var throttle = new AdaptiveThrottle(logger, errorBackoffOnly: true);
 
         for (var i = 0; i < newInsertions.Count; i++)
         {
@@ -419,7 +419,7 @@ namespace vrScraper.Scrapers
           {
             errorCount++;
             if (ex is VideoNotFoundException)
-              logger.LogWarning("Video {Id} '{Title}' is already gone (404)", newInsertions[i].Id, newInsertions[i].Title);
+              logger.LogWarning("Video {Id} '{Title}' is already gone (404 or removal notice)", newInsertions[i].Id, newInsertions[i].Title);
             else
             {
               logger.LogError(ex, "Error parsing details for VideoItem {Id}: {Title}. Skipping this video.",
@@ -501,7 +501,7 @@ namespace vrScraper.Scrapers
         // Geloeschte Videos (z. B. Copyright) liefern HTTP 200 mit Hinweis statt Player:
         // <div id="movieplayer-left" class="hdpnotfound"> ... "Video has been deleted"
         if (html.Contains("class=\"hdpnotfound\"", StringComparison.Ordinal))
-          throw new VideoNotFoundException(url, 410);
+          throw new VideoNotFoundException(url, 200); // 200 = Hinweisseite statt 404
 
         var doc = new HtmlDocument();
         doc.LoadHtml(html);
@@ -612,6 +612,11 @@ namespace vrScraper.Scrapers
                   }
                   videoDetails.Rating = rating / bestRating;
                 }
+                if (ratingProp.TryGetProperty("ratingCount", out var countVal)
+                    && int.TryParse(countVal.ToString(), out var ratingCount) && ratingCount >= 0)
+                {
+                  videoDetails.RatingCount = ratingCount;
+                }
               }
 
               // Extract actors from JSON-LD (most reliable source for stars)
@@ -634,6 +639,12 @@ namespace vrScraper.Scrapers
           }
         }
       }
+
+      // Uploader: <li class="vit-uploader"><a href="/profile/jumm9/" title="Uploader">jumm9</a></li>
+      var uploaderNode = doc.DocumentNode.SelectSingleNode("//li[contains(@class,'vit-uploader')]/a");
+      var uploaderName = HtmlEntity.DeEntitize(uploaderNode?.InnerText ?? string.Empty).Trim();
+      if (uploaderName.Length > 0)
+        videoDetails.Uploader = uploaderName;
 
       var stars = new List<string>();
       var categoryTags = new List<string>();
@@ -948,6 +959,12 @@ namespace vrScraper.Scrapers
         video.Views = VideoDetails.Views.Value;
       if (VideoDetails.Rating.HasValue)
         video.SiteRating = VideoDetails.Rating.Value;
+      if (VideoDetails.RatingCount.HasValue)
+        video.RatingCount = VideoDetails.RatingCount.Value;
+      if (VideoDetails.UploadDate.HasValue)
+        video.UploadedUtc = DateTime.SpecifyKind(VideoDetails.UploadDate.Value, DateTimeKind.Utc);
+      if (!string.IsNullOrEmpty(VideoDetails.Uploader))
+        video.Uploader = VideoDetails.Uploader;
       if (ParseBitrateKbps(VideoDetails.Bitrate) is { } bitrateKbps)
         video.BitrateKbps = bitrateKbps;
       if (VideoDetails.Width > 0 && VideoDetails.Height > 0)
@@ -1000,7 +1017,7 @@ namespace vrScraper.Scrapers
       var startTime = DateTime.UtcNow;
       var errorCount = 0;
       var successCount = 0;
-      var throttle = new AdaptiveThrottle(logger);
+      var throttle = new AdaptiveThrottle(logger, errorBackoffOnly: true); // Taktung: zentrale Bremse pro Host
 
       for (var i = 0; i < videoIds.Count && !cancellationToken.IsCancellationRequested; i++)
       {
@@ -1042,7 +1059,7 @@ namespace vrScraper.Scrapers
         catch (VideoNotFoundException)
         {
           // Video ist weg: als Fehler markieren (fuer "Delete Items With Errors"), aber kein Grund zu bremsen
-          logger.LogWarning("[{Current}/{Total}] Video {Id} is gone (404)", i + 1, videoIds.Count, videoIds[i]);
+          logger.LogWarning("[{Current}/{Total}] Video {Id} is gone (404 or removal notice)", i + 1, videoIds.Count, videoIds[i]);
           errorCount++;
           await vs.UpdateVideoErrorCount(videoIds[i]);
         }
@@ -1353,7 +1370,7 @@ namespace vrScraper.Scrapers
               if (await DuplicateMerger.HandleRemovedOnlineAsync(deleteContext, item.Id) == DuplicateMerger.RemovedOnlineResult.KeptAsTombstone)
               {
                 promotedAny = true;
-                logger.LogInformation("Dead video {Id} kept as tombstone of its duplicate group", item.Id);
+                logger.LogInformation("Dead video {Id} kept as invisible tombstone (duplicate group or personal data)", item.Id);
               }
             }
             // Im laufenden Context nicht mehr verfolgen - die Zeile wurde separat geloescht/aktualisiert

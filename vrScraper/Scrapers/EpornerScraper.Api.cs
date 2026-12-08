@@ -210,6 +210,7 @@ namespace vrScraper.Scrapers
           Title = api.Title ?? string.Empty,
           Views = api.Views,
           Fps = api.Quality?.Fps > 0 ? api.Quality.Fps : null,
+          UploadedUtc = api.AddedUtc,
           ParsedDetails = false,
           AddedUTC = DateTime.UtcNow
         };
@@ -231,7 +232,7 @@ namespace vrScraper.Scrapers
 
       // --- Phase 3: details (page for soft tags, API as fallback)
       var titleNormService = await GetTitleNormServiceIfEnabled();
-      var throttle = new AdaptiveThrottle(logger, speedFactor: 0.5, minDelayMs: 1000);
+      var throttle = new AdaptiveThrottle(logger, errorBackoffOnly: true);
       var pageFetchEnabled = true;
       var errorCount = 0;
 
@@ -264,7 +265,7 @@ namespace vrScraper.Scrapers
           }
           catch (VideoNotFoundException)
           {
-            logger.LogWarning("API scrape: video {Id} page is already gone (404)", video.Id);
+            logger.LogWarning("API scrape: video {Id} page is already gone (404 or removal notice)", video.Id);
             errorCount++;
             await vs.UpdateVideoErrorCount(video.Id);
             continue;
@@ -343,18 +344,19 @@ namespace vrScraper.Scrapers
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
 
-      var videos = await context.VideoItems.AsNoTracking().NotRemovedOnline()
+      // Auch "online entfernte" Videos: kommen sie zurueck, werden sie wiederbelebt
+      var videos = await context.VideoItems.AsNoTracking()
         .Where(v => v.Site == SiteName)
-        .Select(v => new { v.Id, v.Link, v.ErrorCount, v.Title, v.Thumbnail })
+        .Select(v => new { v.Id, v.Link, v.ErrorCount, v.Title, v.Thumbnail, Removed = v.RemovedOnlineUtc != null })
         .ToListAsync(ct);
 
-      var byHash = new Dictionary<string, (long Id, string? Link, int? ErrorCount, string Title, string? Thumbnail)>();
+      var byHash = new Dictionary<string, (long Id, string? Link, int? ErrorCount, string Title, string? Thumbnail, bool Removed)>();
       var noId = 0;
       foreach (var v in videos)
       {
         var hash = EpornerApiClient.ExtractVideoId(v.Link);
         if (hash == null) { noId++; continue; }
-        byHash[hash] = (v.Id, v.Link, v.ErrorCount, v.Title, v.Thumbnail);
+        byHash[hash] = (v.Id, v.Link, v.ErrorCount, v.Title, v.Thumbnail, v.Removed);
       }
       if (noId > 0)
         logger.LogWarning("Status sync: {Count} videos without recognizable video id in link - skipped", noId);
@@ -363,6 +365,7 @@ namespace vrScraper.Scrapers
       var hashes = byHash.Keys.ToList();
       var gone = new List<string>();
       var activeWithErrors = new List<long>();
+      var reviveCandidates = new List<string>();
       int active = 0, unavailable = 0;
 
       for (var i = 0; i < hashes.Count; i += 100)
@@ -374,6 +377,13 @@ namespace vrScraper.Scrapers
         {
           if (!statuses.TryGetValue(hash, out var s))
             continue; // GetStatusAsync guarantees one entry per id
+          if (byHash[hash].Removed)
+          {
+            // Tombstone: nur interessant, wenn die API es wieder als aktiv meldet
+            if (s.IsActive)
+              reviveCandidates.Add(hash);
+            continue;
+          }
           if (s.IsActive)
           {
             active++;
@@ -403,7 +413,7 @@ namespace vrScraper.Scrapers
       logger.LogInformation("Status sync: {Active} active, {Gone} removed/unknown, {Unavailable} unavailable", active, gone.Count, unavailable);
 
       // --- Phase 2: second opinion from the video page before anything is deleted
-      var throttle = new AdaptiveThrottle(logger, speedFactor: 0.5, minDelayMs: 1000);
+      var throttle = new AdaptiveThrottle(logger, errorBackoffOnly: true);
       int deleted = 0, kept = 0, unclear = 0, liveDespiteApi = 0;
       var promotedAny = false;
       const int maxConsecutiveUnclear = 5;
@@ -440,11 +450,11 @@ namespace vrScraper.Scrapers
           if (result == DuplicateMerger.RemovedOnlineResult.KeptAsTombstone)
           {
             promotedAny = true;
-            logger.LogInformation("Status sync: video {Id} '{Title}' removed online - kept as tombstone of its duplicate group", info.Id, info.Title);
+            logger.LogInformation("Status sync: video {Id} '{Title}' removed online - kept as invisible tombstone (duplicate group or personal data)", info.Id, info.Title);
           }
           else
           {
-            logger.LogInformation("Status sync: deleted video {Id} '{Title}' (API gone + page 404)", info.Id, info.Title);
+            logger.LogInformation("Status sync: deleted video {Id} '{Title}' (API gone + page gone)", info.Id, info.Title);
           }
           throttle.RegisterSuccess();
         }
@@ -460,6 +470,36 @@ namespace vrScraper.Scrapers
         if (i < gone.Count - 1)
           await throttle.WaitAsync(ct);
       }
+
+      // --- Phase 3: wieder online? Nur wenn auch die Seite wieder einen Player zeigt
+      var revived = 0;
+      for (var i = 0; i < reviveCandidates.Count; i++)
+      {
+        ct.ThrowIfCancellationRequested();
+        var info = byHash[reviveCandidates[i]];
+        _scrapingStatus = $"Checking videos back online: {i + 1}/{reviveCandidates.Count} - revived: {revived}";
+        try
+        {
+          var page = await LoadPageAsync(info.Link!, ct);
+          if (!page.ParsedText.Contains("EP.video.player.") && !page.ParsedText.Contains("VideoObject"))
+            continue; // unklar - lieber nichts aendern
+          await context.VideoItems.Where(v => v.Id == info.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(v => v.RemovedOnlineUtc, (DateTime?)null).SetProperty(v => v.ErrorCount, 0), ct);
+          revived++;
+          promotedAny = true;
+          logger.LogInformation("Status sync: video {Id} '{Title}' is back online - revived", info.Id, info.Title);
+        }
+        catch (VideoNotFoundException)
+        {
+          // API und Seite widersprechen sich - bleibt entfernt
+        }
+        catch (ScrapeBlockedException ex)
+        {
+          logger.LogWarning("Status sync: could not check {Hash} for revival ({Message}) - unchanged", reviveCandidates[i], ex.Message);
+        }
+      }
+      if (reviveCandidates.Count > 0)
+        logger.LogInformation("Status sync: {Revived} of {Candidates} removed videos are back online", revived, reviveCandidates.Count);
 
       if (promotedAny)
         await serviceProvider.GetRequiredService<ITabService>().Initialize();
@@ -740,6 +780,8 @@ namespace vrScraper.Scrapers
         video.Duration = TimeSpan.FromSeconds(api.LengthSec);
       if (api.Quality?.Fps > 0)
         video.Fps = api.Quality.Fps;
+      if (api.AddedUtc.HasValue)
+        video.UploadedUtc = api.AddedUtc;
       video.LastScrapedUtc = DateTime.UtcNow;
 
       await context.SaveChangesAsync(ct);

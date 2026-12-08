@@ -36,6 +36,10 @@ namespace vrScraper.Services
       public List<DbTag> Tags { get; init; } = [];
       public long Views { get; init; }
       public double? SiteRating { get; init; }
+      /// <summary>Sum of known votes of all members (null if none known).</summary>
+      public int? RatingCount { get; init; }
+      /// <summary>Earliest known upload of the group (the original release).</summary>
+      public DateTime? UploadedUtc { get; init; }
       public bool Liked { get; init; }
       public long PlayCount { get; init; }
       public int FallbackCopies { get; init; }
@@ -43,7 +47,7 @@ namespace vrScraper.Services
 
     /// <summary>
     /// Combines a kept video with its copies: union of tags/actresses, best title (manual choice or consensus),
-    /// summed views, views-weighted rating, personal data as after a merge.
+    /// summed views, vote-weighted rating and summed votes, earliest upload date, personal data as after a merge.
     /// <paramref name="members"/> contains the kept video and all copies.
     /// </summary>
     public static CombinedView Combine(DbVideoItem keep, IReadOnlyList<DbVideoItem> members, string? preferredTitle = null)
@@ -64,13 +68,15 @@ namespace vrScraper.Services
         (title, normalized) = PickGroupTitle(members, stars.Select(s => s.Name));
       }
 
+      // Bewertung gewichtet nach Stimmen (bzw. Views-Schaetzung, solange keine Stimmenzahl bekannt ist)
       var rated = members.Where(m => m.SiteRating.HasValue).ToList();
       double? rating = null;
       if (rated.Count > 0)
       {
-        var weight = rated.Sum(m => (double)Math.Max(1, m.Views ?? 0));
-        rating = rated.Sum(m => m.SiteRating!.Value * Math.Max(1, m.Views ?? 0)) / weight;
+        var weight = rated.Sum(m => Math.Max(0.01, RatingScore.Votes(m)));
+        rating = rated.Sum(m => m.SiteRating!.Value * Math.Max(0.01, RatingScore.Votes(m))) / weight;
       }
+      var counted = members.Where(m => m.RatingCount.HasValue).ToList();
 
       return new CombinedView
       {
@@ -81,6 +87,8 @@ namespace vrScraper.Services
         Tags = tags,
         Views = members.Sum(m => m.Views ?? 0),
         SiteRating = rating,
+        RatingCount = counted.Count > 0 ? counted.Sum(m => m.RatingCount!.Value) : null,
+        UploadedUtc = members.Where(m => m.UploadedUtc.HasValue).Select(m => m.UploadedUtc).Min(),
         Liked = members.Any(m => m.Liked),
         PlayCount = members.Sum(m => m.PlayCount),
         FallbackCopies = members.Count - 1

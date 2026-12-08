@@ -23,6 +23,10 @@ namespace vrScraper.DB.Models
 
     public TimeSpan Duration { get; set; }
     public double? SiteRating { get; set; }
+
+    /// <summary>Number of votes behind SiteRating (video page only; null = not scraped yet).</summary>
+    public int? RatingCount { get; set; }
+
     public long? Views { get; set; }
     public string? Uploader { get; set; }
     public string? Link { get; set; }
@@ -31,7 +35,15 @@ namespace vrScraper.DB.Models
     public bool IsVr { get; set; }
     public string? DataVp { get; set; }
 
+    /// <summary>When the video was added to this app ("in my library since").</summary>
     public DateTime? AddedUTC { get; set; }
+
+    /// <summary>When the video was uploaded on the source site (null = not known yet).</summary>
+    public DateTime? UploadedUtc { get; set; }
+
+    /// <summary>Upload date on the site, falling back to when it was added here.</summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public DateTime? ReleasedUtc => UploadedUtc ?? AddedUTC;
 
     /// <summary>When the thumbnail frames were hashed for duplicate detection (null = not yet).</summary>
     public DateTime? FramesHashedUtc { get; set; }

@@ -346,6 +346,9 @@ namespace vrScraper.DB.Migrations
                     b.Property<string>("Quality")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("RatingCount")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime?>("RemovedOnlineUtc")
                         .HasColumnType("TEXT");
 
@@ -365,6 +368,9 @@ namespace vrScraper.DB.Migrations
 
                     b.Property<string>("Title")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("UploadedUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Uploader")

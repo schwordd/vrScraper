@@ -152,6 +152,10 @@ namespace vrScraper.Services
         primary.Views = combined.Views;
         if (combined.SiteRating.HasValue)
           primary.SiteRating = combined.SiteRating;
+        if (combined.RatingCount.HasValue)
+          primary.RatingCount = combined.RatingCount;
+        if (combined.UploadedUtc.HasValue)
+          primary.UploadedUtc = combined.UploadedUtc;
       }
 
       return groups.Sum(g => g.Count());

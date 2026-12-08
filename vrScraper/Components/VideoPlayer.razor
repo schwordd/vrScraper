@@ -78,19 +78,19 @@
 
                 <span class="video-counter">@(VideoIndex + 1) / @VideoListCount</span>
 
-                @if (CurrentVideo != null && (CurrentVideo.AddedUTC.HasValue || CurrentVideo.SiteRating.HasValue))
+                @if (CurrentVideo != null && (CurrentVideo.ReleasedUtc.HasValue || CurrentVideo.SiteRating.HasValue))
                 {
                     <div class="player-meta-info">
                         @if (CurrentVideo.SiteRating.HasValue)
                         {
-                            <span class="meta-rating" title="@($"Site rating {(CurrentVideo.SiteRating.Value * 10).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)} / 10")">
-                                <i class="icon-star"></i> @((CurrentVideo.SiteRating.Value * 10).ToString("F1", System.Globalization.CultureInfo.InvariantCulture))
+                            <span class="meta-rating" title="@(CurrentVideo.RatingCount.HasValue ? $"Site rating from {CurrentVideo.RatingCount} votes" : "Site rating (number of votes not known yet)")">
+                                <i class="icon-star"></i> @vrScraper.Services.RatingScore.Display(CurrentVideo)
                             </span>
                         }
-                        @if (CurrentVideo.AddedUTC.HasValue)
+                        @if (CurrentVideo.ReleasedUtc.HasValue)
                         {
-                            <span class="meta-date" title="@($"Added {CurrentVideo.AddedUTC.Value.ToLocalTime():dddd, d. MMMM yyyy}")">
-                                <i class="icon-calendar"></i> @CurrentVideo.AddedUTC.Value.ToLocalTime().ToString("dd.MM.yyyy")
+                            <span class="meta-date" title="@((CurrentVideo.UploadedUtc.HasValue ? $"Uploaded {CurrentVideo.UploadedUtc.Value.ToLocalTime():dddd, d. MMMM yyyy}" : "Upload date unknown") + (CurrentVideo.AddedUTC.HasValue ? $" - added here {CurrentVideo.AddedUTC.Value.ToLocalTime():dd.MM.yyyy}" : ""))">
+                                <i class="icon-calendar"></i> @CurrentVideo.ReleasedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy")
                             </span>
                         }
                     </div>

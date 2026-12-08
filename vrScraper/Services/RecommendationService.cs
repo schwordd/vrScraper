@@ -241,9 +241,10 @@ namespace vrScraper.Services
         combinedScore *= ComputeDurationPreference(video, preferredDurationMin, durationStdDev);
 
         // Freshness boost: videos added within last 14 days get up to +15%
-        if (video.AddedUTC.HasValue)
+        if (video.ReleasedUtc.HasValue)
         {
-          double daysSinceAdded = (DateTime.UtcNow - video.AddedUTC.Value).TotalDays;
+          // Upload-Datum der Site - nachgeholte alte Videos sind nicht "neu"
+          double daysSinceAdded = (DateTime.UtcNow - video.ReleasedUtc.Value).TotalDays;
           double freshness = Math.Clamp(1.0 - daysSinceAdded / 14.0, 0.0, 1.0);
           combinedScore *= (1.0 + 0.15 * freshness);
         }

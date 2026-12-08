@@ -65,14 +65,15 @@ namespace vrScraper.Controllers
       var globalBlackList = JsonConvert.DeserializeObject<List<string>>(setting?.Value ?? "[]") ?? new List<string>();
       allItems = allItems.Where(item => !item.Tags.Exists(a => globalBlackList.Any(b => b == a.Name))).ToList();
 
+      var ratingMean = RatingScore.Mean(allItems);
       var scanData = allItems.Select(item => new
       {
         link = $"{BaseUrl}/heresphere/{item.Id}",
         title = item.Title,
-        dateReleased = item.AddedUTC?.ToString("yyyy-MM-dd") ?? "",
+        dateReleased = item.ReleasedUtc?.ToString("yyyy-MM-dd") ?? "",
         dateAdded = item.AddedUTC?.ToString("yyyy-MM-dd") ?? "",
         duration = item.Duration.TotalMilliseconds,
-        rating = ScaleValue(item.SiteRating, 0, 1, 0, 5),
+        rating = ScaleValue(item.LocalRating ?? (item.SiteRating.HasValue ? RatingScore.Weighted(item, ratingMean) : null), 0, 1, 0, 5),
         favorites = item.Liked ? 1 : 0,
         comments = 0,
         isFavorite = item.Liked,
@@ -138,7 +139,9 @@ namespace vrScraper.Controllers
       var stars = foundVideo.Stars.Select(s => new { name = $"Talent:{s.Name}", start = 0.0d, end = 0.0d, track = 1 }).ToList();
       var tags = foundVideo.Tags.Where(t => t.ApprovalStatus == DB.Models.TagApprovalStatus.Approved).Select(t => new { name = t.Name, start = 0.0d, end = 0.0d, track = 0 }).ToList();
 
-      var dateStr = foundVideo.AddedUTC?.ToString("yyyy-MM-dd") ?? DateTime.Now.ToString("yyyy-MM-dd");
+      var releasedStr = foundVideo.ReleasedUtc?.ToString("yyyy-MM-dd") ?? DateTime.Now.ToString("yyyy-MM-dd");
+      var addedStr = foundVideo.AddedUTC?.ToString("yyyy-MM-dd") ?? releasedStr;
+      var detailMean = RatingScore.Mean(await videoService.GetVideoItems());
 
       return new
       {
@@ -146,10 +149,10 @@ namespace vrScraper.Controllers
         title = foundVideo.NormalizedTitle ?? foundVideo.Title,
         description = "",
         thumbnailImage = $"{foundVideo.Thumbnail}",
-        dateReleased = dateStr,
-        dateAdded = dateStr,
+        dateReleased = releasedStr,
+        dateAdded = addedStr,
         duration = foundVideo.Duration.TotalMilliseconds,
-        rating = ScaleValue(foundVideo.LocalRating ?? foundVideo.SiteRating, 0, 1, 0, 5),
+        rating = ScaleValue(foundVideo.LocalRating ?? (foundVideo.SiteRating.HasValue ? RatingScore.Weighted(foundVideo, detailMean) : null), 0, 1, 0, 5),
         favorites = foundVideo.Liked ? 1 : 0,
         comments = 0,
         isFavorite = foundVideo.Liked,

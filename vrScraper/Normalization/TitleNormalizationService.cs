@@ -820,12 +820,17 @@ namespace vrScraper.Normalization
           if (alwaysDecode || prevValid || nextValid)
           {
             // Special case: '1' is ambiguous (l or i)
-            // At word start (after space/punctuation or string start) → 'l' (like "1ittle")
+            // At word start before a vowel → 'l' (like "1ittle", "1ove", "1ady")
+            // At word start before a consonant → 'i' (English words do not start with l + consonant:
+            // "1nvited", "1mpossible", "1na")
             // Otherwise → 'i' (like "L1sa", "N1cole", "P1nelli")
             if (c == '1')
             {
               bool atWordStart = i == 0 || result[i - 1] == ' ' || result[i - 1] == '-';
-              sb.Append(atWordStart ? 'l' : 'i');
+              char next = i + 1 < result.Length ? result[i + 1] : ' ';
+              if (CharacterMappings.LeetMap.TryGetValue(next, out var nextDecoded)) next = nextDecoded;
+              bool nextIsConsonant = char.IsLetter(next) && "aeiouy".IndexOf(char.ToLowerInvariant(next)) < 0;
+              sb.Append(atWordStart && !nextIsConsonant ? 'l' : 'i');
             }
             else
             {

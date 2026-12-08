@@ -57,6 +57,7 @@
     protected override async Task OnInitializedAsync()
     {
         var allVideos = await VideoService.GetVideoItems();
+        var ratingMean = vrScraper.Services.RatingScore.Mean(allVideos);
 
         _rows = allVideos
             .Where(v => v.Stars != null)
@@ -69,7 +70,7 @@
                 var liked = videos.Count(v => v.Liked);
                 var likeRate = videos.Count > 0 ? (double)liked / videos.Count * 100 : 0;
                 var rated = videos.Where(v => (v.LocalRating ?? v.SiteRating) > 0).ToList();
-                var avgRating = rated.Count > 0 ? rated.Average(v => (v.LocalRating ?? v.SiteRating ?? 0) * 5) : 0;
+                var avgRating = rated.Count > 0 ? rated.Average(v => (v.LocalRating ?? vrScraper.Services.RatingScore.Weighted(v, ratingMean)) * 5) : 0;
                 var watchTime = TimeSpan.FromTicks(videos.Sum(v => v.PlayDurationEst.Ticks));
                 return new ActressRow(g.Key, videos.Count, watched, liked, likeRate, avgRating, watchTime);
             })

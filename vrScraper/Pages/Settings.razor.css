@@ -193,3 +193,27 @@
         padding: 1rem;
     }
 }
+
+/* Speed & rating */
+.tuning-grid {
+    display: grid;
+    grid-template-columns: max-content max-content 1fr;
+    align-items: center;
+    gap: 10px 16px;
+    font-size: 14px;
+}
+
+.tuning-input {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.tuning-input input {
+    width: 90px;
+}
+
+.tuning-hint {
+    color: var(--color-text-muted);
+    font-size: 12px;
+}

@@ -33,12 +33,13 @@ namespace vrScraper.Services
           case "DEFAULT":
             if (t.Name == "Latest")
             {
-              var list = allItems.OrderByDescending(v => v.Id).ToList();
+              var list = allItems.OrderByDescending(v => v.ReleasedUtc ?? DateTime.MinValue).ThenByDescending(v => v.Id).ToList();
               tabs.Add((t.Name, list));
             }
             else if (t.Name == "Rating")
             {
-              var list = allItems.OrderByDescending(v => v.SiteRating).ThenByDescending(v => v.Views).ToList();
+              var mean = RatingScore.Mean(allItems);
+              var list = allItems.OrderByDescending(v => RatingScore.Weighted(v, mean)).ThenByDescending(v => v.Views).ToList();
               tabs.Add((t.Name, list));
             }
             else if (t.Name == "Most Viewed Unwatched")
@@ -74,34 +75,28 @@ namespace vrScraper.Services
             else if (t.Name == "Unwatched")
             {
               var allUnwatched = allItems.Where(x => x.PlayCount == 0);
-              var k = 16000;
-              var ratedItems = allItems.Where(a => a.SiteRating.HasValue);
-              var averageRating = ratedItems.Any() ? ratedItems.Average(a => a.SiteRating) : 0.5;
-
-              var list = allUnwatched.Where(a => a.Views.HasValue && a.SiteRating.HasValue).OrderByDescending(a =>
-                      ((a.Views!.Value / (double)(a.Views.Value + k)) * a.SiteRating!.Value) +
-                      ((k / (double)(a.Views.Value + k)) * averageRating)
-                  ).ToList();
+              var mean = RatingScore.Mean(allItems);
+              var list = allUnwatched.Where(a => a.SiteRating.HasValue)
+                  .OrderByDescending(a => RatingScore.Weighted(a, mean))
+                  .ThenByDescending(a => a.Views ?? 0)
+                  .ToList();
 
               tabs.Add((t.Name, list));
             }
             else if (t.Name == "Latest Unwatched")
             {
               var allUnwatched = allItems.Where(x => x.PlayCount == 0);
-              var list = allUnwatched.OrderByDescending(v => v.Id).ToList();
+              var list = allUnwatched.OrderByDescending(v => v.ReleasedUtc ?? DateTime.MinValue).ThenByDescending(v => v.Id).ToList();
               tabs.Add((t.Name, list));
             }
             else if (t.Name == "Best Unwatched")
             {
               var allUnwatched = allItems.Where(x => x.PlayCount == 0);
-              var k = 16000;
-              var ratedItems2 = allItems.Where(a => a.SiteRating.HasValue);
-              var averageRating = ratedItems2.Any() ? ratedItems2.Average(a => a.SiteRating) : 0.5;
-
-              var list = allUnwatched.Where(a => a.Views.HasValue && a.SiteRating.HasValue).OrderByDescending(a =>
-                      ((a.Views!.Value / (double)(a.Views.Value + k)) * a.SiteRating!.Value) +
-                      ((k / (double)(a.Views.Value + k)) * averageRating)
-                  ).ToList();
+              var mean = RatingScore.Mean(allItems);
+              var list = allUnwatched.Where(a => a.SiteRating.HasValue)
+                  .OrderByDescending(a => RatingScore.Weighted(a, mean))
+                  .ThenByDescending(a => a.Views ?? 0)
+                  .ToList();
 
               tabs.Add((t.Name, list));
             }
@@ -162,16 +157,11 @@ namespace vrScraper.Services
               matchingItems = matchingItems.Where(a => !videoExclIds.Contains(a.Id));
             }
 
-            var kCustom = 16000;
-            var ratedCustomItems = matchingItems.Where(a => a.SiteRating.HasValue);
-            var averageRatingCustom = ratedCustomItems.Any() ? ratedCustomItems.Average(a => a.SiteRating) : 0.5;
-
+            var meanCustom = RatingScore.Mean(matchingItems);
             var customList = matchingItems
-                .Where(a => a.Views.HasValue && a.SiteRating.HasValue)
-                .OrderByDescending(a =>
-                    ((a.Views!.Value / (double)(a.Views.Value + kCustom)) * a.SiteRating!.Value) +
-                    ((kCustom / (double)(a.Views.Value + kCustom)) * averageRatingCustom)
-                )
+                .Where(a => a.SiteRating.HasValue)
+                .OrderByDescending(a => RatingScore.Weighted(a, meanCustom))
+                .ThenByDescending(a => a.Views ?? 0)
                 .ToList();
 
             tabs.Add((t.Name, customList));

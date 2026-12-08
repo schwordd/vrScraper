@@ -199,6 +199,26 @@ namespace vrScraper.Scrapers
 
     /// <summary>Same selection as the listing scraper: VR video with 4K (2160p).</summary>
     public bool IsVr4K => Quality is { Vr: true, Max: "2160p" };
+
+    /// <summary>
+    /// "added" in UTC. The API gives Eporner's local time without zone - the video page shows the same moment
+    /// as "2026-11-18T22:24:18+01:00", i.e. Central European time (with DST).
+    /// </summary>
+    public DateTime? AddedUtc
+    {
+      get
+      {
+        if (!DateTime.TryParseExact(Added, "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture,
+              System.Globalization.DateTimeStyles.None, out var local))
+          return null;
+        return TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), SiteTimeZone);
+      }
+    }
+
+    private static readonly TimeZoneInfo SiteTimeZone =
+      TimeZoneInfo.TryFindSystemTimeZoneById("Europe/Berlin", out var tz) ? tz
+      : TimeZoneInfo.TryFindSystemTimeZoneById("W. Europe Standard Time", out var tzWin) ? tzWin
+      : TimeZoneInfo.Utc;
   }
 
   public sealed class ApiThumb

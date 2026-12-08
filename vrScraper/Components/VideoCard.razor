@@ -150,7 +150,9 @@
     {
         var parts = new List<string>();
         if (Item.SiteRating.HasValue)
-            parts.Add($"Rating {(Item.SiteRating.Value * 10).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)} / 10");
+            parts.Add($"Rating {vrScraper.Services.RatingScore.Display(Item)}");
+        if (Item.UploadedUtc.HasValue)
+            parts.Add($"Uploaded {Item.UploadedUtc.Value.ToLocalTime():dd.MM.yyyy}");
         if (Item.AddedUTC.HasValue)
             parts.Add($"Added {Item.AddedUTC.Value.ToLocalTime():dd.MM.yyyy}");
         if (Item.Views.HasValue)

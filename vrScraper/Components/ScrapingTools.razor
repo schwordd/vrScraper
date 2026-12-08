@@ -303,8 +303,11 @@
     private int _frPausedStep;
     private double? _stopAfterHours;
 
-    // Sekunden pro Einheit bei der aktuellen Bremse (1,5 s pro Anfrage an www.eporner.com)
-    private const double SecondsPerCatalogPage = 2.5, SecondsPerMissingVideo = 1.8, CatalogPagesWithVr = 3400, MissingShare = 0.25;
+    // Sekunden pro Einheit - folgt der eingestellten Pause (Settings)
+    // Grosse Katalogseiten brauchen ~1 s Antwortzeit zusaetzlich zur Pause
+    private static double SecondsPerCatalogPage => vrScraper.Scrapers.EpornerScraper.SecondsPerRequest + 1.0;
+    private static double SecondsPerMissingVideo => vrScraper.Scrapers.EpornerScraper.SecondsPerRequest + 0.3;
+    private const double CatalogPagesWithVr = 3400, MissingShare = 0.25;
 
     private void MainScrape(MouseEventArgs e)
     {
