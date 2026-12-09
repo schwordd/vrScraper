@@ -20,6 +20,9 @@ namespace vrScraper.Services.Interfaces
     /// <summary>Number of suggested duplicate groups at the default similarity (for the pipeline summary).</summary>
     Task<int> CountSuggestions(CancellationToken ct = default);
 
+    /// <summary>Merges certain duplicate groups (if enabled in the settings) and returns how many were merged / are left.</summary>
+    Task<(int AutoMerged, int ToReview)> AutoMergeAndCount(CancellationToken ct = default);
+
     Task<(int Hashed, int Total)> GetHashProgress();
 
     /// <summary>Groups of visible videos whose thumbnail frames are (nearly) identical, ranked for keeping.</summary>

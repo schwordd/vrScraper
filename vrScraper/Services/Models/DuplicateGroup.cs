@@ -22,6 +22,9 @@ namespace vrScraper.Services.Models
     /// Weaker matches are often only the same studio set with a different performer.
     /// </summary>
     public bool IsConfident { get; set; }
+
+    /// <summary>Even stricter (nearly identical frames, duration within 2 s): merged automatically after a scrape.</summary>
+    public bool IsAutoMergeSafe { get; set; }
   }
 
   /// <summary>An already merged group: the kept video and its hidden copies.</summary>

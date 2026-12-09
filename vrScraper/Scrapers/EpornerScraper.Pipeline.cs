@@ -21,6 +21,10 @@ namespace vrScraper.Scrapers
     /// </summary>
     public static double FullRefreshSecondsPerVideo => 1.5 * SecondsPerRequest;
 
+    private static string DuplicateSummary(int autoMerged, int toReview) =>
+      (autoMerged > 0 ? $"{autoMerged} duplicate group(s) merged automatically, " : "")
+      + $"{toReview} duplicate suggestion(s) to review in Library → Duplicates";
+
     private string _pipelineStep = string.Empty;
     public string PipelineStep => _pipelineStep;
 
@@ -66,13 +70,14 @@ namespace vrScraper.Scrapers
         await SyncStatusViaApi(true, ct);
       }
 
-      // 5. Dubletten-Vorschlaege zaehlen (gemergt wird nie automatisch)
-      SetStep(5, steps, "Duplicate check");
-      var groups = await duplicates.CountSuggestions(ct);
+      // 5. Dubletten: sichere automatisch zusammenfuehren (Setting, Standard an), den Rest zur Pruefung zaehlen
+      SetStep(5, steps, "Duplicates");
+      var (autoMerged, groups) = await duplicates.AutoMergeAndCount(ct);
 
       _pipelineStep = string.Empty;
-      _scrapingStatus = $"✓ Scrape finished - {LastProcessedVideoIds.Count} new/updated videos, {groups} duplicate suggestion(s) in Library → Duplicates";
-      logger.LogInformation("Scrape pipeline finished: {New} new videos, {Groups} duplicate suggestions", LastProcessedVideoIds.Count, groups);
+      _scrapingStatus = $"✓ Scrape finished - {LastProcessedVideoIds.Count} new/updated videos, {DuplicateSummary(autoMerged, groups)}";
+      logger.LogInformation("Scrape pipeline finished: {New} new videos, {Merged} duplicate groups auto-merged, {Groups} to review",
+        LastProcessedVideoIds.Count, autoMerged, groups);
       await Task.Delay(8000, CancellationToken.None);
     }
 
@@ -196,9 +201,9 @@ namespace vrScraper.Scrapers
         await Done(6);
       }
 
-      // 7. Dubletten-Vorschlaege zaehlen
-      SetStep(7, FullRefreshSteps, "Duplicate check");
-      var groups = await duplicates.CountSuggestions(ct);
+      // 7. Dubletten: sichere automatisch zusammenfuehren (Setting), den Rest zaehlen
+      SetStep(7, FullRefreshSteps, "Duplicates");
+      var (autoMerged, groups) = await duplicates.AutoMergeAndCount(ct);
 
       await settings.SaveSetting(FrStartedKey, string.Empty);
       await settings.SaveSetting(FrStepKey, "1");
@@ -206,8 +211,8 @@ namespace vrScraper.Scrapers
       await settings.SaveSetting(FrFinishedKey, DateTime.UtcNow.ToString("O"));
 
       _pipelineStep = string.Empty;
-      _scrapingStatus = $"✓ Full refresh finished - {groups} duplicate suggestion(s) in Library → Duplicates";
-      logger.LogInformation("Full refresh finished (started {Started:u}), {Groups} duplicate suggestions", startedUtc, groups);
+      _scrapingStatus = $"✓ Full refresh finished - {DuplicateSummary(autoMerged, groups)}";
+      logger.LogInformation("Full refresh finished (started {Started:u}), {Merged} duplicate groups auto-merged, {Groups} to review", startedUtc, autoMerged, groups);
       await Task.Delay(8000, CancellationToken.None);
     }
 

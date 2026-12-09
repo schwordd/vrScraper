@@ -4,6 +4,7 @@
 - **Upgrade note:** back up `vrscraper.db` first; migrations run automatically. Run **Full refresh…** once afterwards to fill upload date, vote count, fps and thumbnail fingerprints for existing videos (several hours, resumable).
 - The nightly job now runs the scrape pipeline (API) instead of the 6-page listing scrape.
 - New **Library** area replaces the separate Duplicates, Enrichment and Tags menu entries: tabs for Scraping (full refresh, single steps, run log), Duplicates, Actresses, Tags, Titles and Hidden videos (moved from Settings). Home keeps a compact scrape status with the Scrape button. As long as no full refresh has completed, Home recommends it once with an estimate of its duration.
+- Duplicates that are certain (nearly identical frames, same duration ±2 s) are merged automatically after every scrape and full refresh - on by default, can be turned off in Settings → Speed & rating; every merge can be undone under Duplicates → Merged.
 - Actresses: Library → Actresses → "Duplicates & aliases" finds the same actress under different spellings (with video thumbnails); merging keeps one name and stores the other as an alias, so scrapes and detection never split her again. "All actresses" allows rename and remove.
 
 ## v1.2.16 (2026-07-13)

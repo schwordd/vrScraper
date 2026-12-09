@@ -158,6 +158,14 @@
             </div>
             <small class="tuning-hint">Below this many votes a site rating is pulled towards the average, above it counts mostly as is (default 20). Used for rating sorts, "best" lists and HereSphere stars.</small>
 
+            <label for="autoMerge">Auto-merge certain duplicates</label>
+            <div class="tuning-input">
+                <div class="form-check form-switch mb-0">
+                    <input id="autoMerge" class="form-check-input" type="checkbox" checked="@_autoMerge" @onchange="OnAutoMergeChanged" />
+                </div>
+            </div>
+            <small class="tuning-hint">On (default): after every scrape and full refresh, duplicate groups with nearly identical frames and the same duration (±2 s) are merged automatically. Everything else stays in Library → Duplicates for you to decide. Every merge can be undone under Duplicates → Merged.</small>
+
             <label for="fullStatus">Nightly full status check</label>
             <div class="tuning-input">
                 <div class="form-check form-switch mb-0">
@@ -351,6 +359,7 @@
     {
         AllSettings = (await SettingService.GetAllSettings()).ToList();
         _nightlyFullStatus = AllSettings.FirstOrDefault(s => s.Key == vrScraper.Scrapers.EpornerScraper.NightlyFullStatusSyncKey)?.Value == "true";
+        _autoMerge = AllSettings.FirstOrDefault(s => s.Key == vrScraper.Services.DuplicateService.AutoMergeSettingKey)?.Value != "false";
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         _requestGapSeconds = double.TryParse(AllSettings.FirstOrDefault(s => s.Key == ResilientHttp.EpornerIntervalSettingKey)?.Value,
             System.Globalization.NumberStyles.Float, inv, out var ms) && ms > 0 ? ms / 1000.0 : ResilientHttp.DefaultEpornerIntervalMs / 1000.0;
@@ -393,6 +402,14 @@
         if (!double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s)) return;
         _requestGapSeconds = Math.Clamp(s, 0.25, 30);
         await SettingService.SaveSetting(ResilientHttp.EpornerIntervalSettingKey, ((int)(_requestGapSeconds * 1000)).ToString());
+    }
+
+    private bool _autoMerge = true;
+
+    private async Task OnAutoMergeChanged(ChangeEventArgs e)
+    {
+        _autoMerge = e.Value is true || e.Value?.ToString() == "true";
+        await SettingService.SaveSetting(vrScraper.Services.DuplicateService.AutoMergeSettingKey, _autoMerge ? "true" : "false");
     }
 
     private bool _nightlyFullStatus;

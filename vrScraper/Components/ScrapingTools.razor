@@ -24,7 +24,7 @@
 
 <div class="scraper-main">
     <button class="btn btn-primary" @onclick="MainScrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-            title="@(SelectedScraper is IEpornerScraper ? "Finds all new VR 4K videos and fully processes them: details, soft tags, actresses, resolution/fps/bitrate, thumbnail fingerprints. Then removes videos that disappeared online and counts duplicate suggestions. The nightly auto-scrape (Settings → Source Sites) runs the same pipeline." : "Scans the listing pages (see Advanced) for new videos.")">
+            title="@(SelectedScraper is IEpornerScraper ? "Finds all new VR 4K videos and fully processes them: details, soft tags, actresses, resolution/fps/bitrate, thumbnail fingerprints. Then removes videos that disappeared online, merges certain duplicates automatically (can be turned off in Settings) and counts the rest. The nightly auto-scrape (Settings → Source Sites) runs the same pipeline." : "Scans the listing pages (see Advanced) for new videos.")">
         <i class="icon-download"></i> Scrape
     </button>
     @if (SelectedScraper is IEpornerScraper && !Compact)
@@ -57,7 +57,7 @@
             <li class="@StepClass(4)">4. Actress directory - minutes</li>
             <li class="@StepClass(5)">5. Refresh @_fr.VideosRemaining.ToString("N0") of @_fr.VideosTotal.ToString("N0") existing videos - @FormatHours(EstimateRefresh())</li>
             <li class="@StepClass(6)">6. Thumbnail fingerprints - about 1 hour for new videos</li>
-            <li class="@StepClass(7)">7. Duplicate check - seconds</li>
+            <li class="@StepClass(7)">7. Duplicates - certain ones are merged automatically (Settings), seconds to minutes</li>
         </ul>
         <p class="frw-muted">
             Your likes, plays, ratings and lists are never touched. Videos removed online are only deleted if you never interacted with them.

@@ -127,6 +127,24 @@ namespace vrScraper.Services
     public async Task<int> CountSuggestions(CancellationToken ct = default) =>
       (await FindDuplicates(10, ct)).Count;
 
+    /// <summary>Setting (default on): after a scrape, merge groups that are certain duplicates automatically.</summary>
+    public const string AutoMergeSettingKey = "Duplicates:AutoMergeAfterScrape";
+
+    public async Task<(int AutoMerged, int ToReview)> AutoMergeAndCount(CancellationToken ct = default)
+    {
+      var groups = await FindDuplicates(10, ct);
+      var enabled = serviceProvider.GetRequiredService<ISettingService>().GetSettingValue(AutoMergeSettingKey) != "false";
+      if (!enabled) return (0, groups.Count);
+
+      // Behalten wird das vorgeschlagene Video (bei bestehender Gruppe deren behaltenes), automatischer Titel
+      var safe = groups.Where(g => g.IsAutoMergeSafe).ToList();
+      if (safe.Count == 0) return (0, groups.Count);
+      var batch = safe.Select(g => (KeepId: g.Videos[0].Id, DuplicateIds: g.Videos.Skip(1).Select(v => v.Id).ToList())).ToList();
+      var merged = await MergeGroups(batch, null, ct);
+      logger.LogInformation("Auto-merge after scrape: {Merged} certain duplicate group(s) merged, {Review} left to review", merged, groups.Count - merged);
+      return (merged, groups.Count - merged);
+    }
+
     private enum FetchResult { Ok, NotFound, Throttled, Failed }
 
     private async Task RunHashing(CancellationToken ct)
@@ -400,7 +418,7 @@ namespace vrScraper.Services
 
       return await Task.Run(() =>
       {
-        var pairs = new ConcurrentBag<(int A, int B, double AvgDistance, bool Strong)>();
+        var pairs = new ConcurrentBag<(int A, int B, double AvgDistance, bool Strong, bool AutoSafe)>();
         Parallel.For(0, byVideo.Length, new ParallelOptions { CancellationToken = ct }, i =>
         {
           var a = byVideo[i];
@@ -443,7 +461,11 @@ namespace vrScraper.Services
               && a.Seconds > 0 && b.Seconds > 0 && Math.Abs(a.Seconds - b.Seconds) <= 5
               && !a.Hashes.Contains(0) && !b.Hashes.Contains(0);
 
-            pairs.Add((i, j, (double)distSum / matched, strong));
+            // Fuer das automatische Zusammenfuehren noch strenger: Bilder nahezu identisch, Laufzeit +-2 s
+            var avgDistance = (double)distSum / matched;
+            var autoSafe = strong && avgDistance <= 3 && Math.Abs(a.Seconds - b.Seconds) <= 2;
+
+            pairs.Add((i, j, avgDistance, strong, autoSafe));
           }
         });
 
@@ -460,7 +482,7 @@ namespace vrScraper.Services
         var parent = Enumerable.Range(0, byVideo.Length).ToArray();
         int Find(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
         var best = new Dictionary<int, double>();
-        foreach (var (a, b, dist, _) in pairs)
+        foreach (var (a, b, dist, _, _) in pairs)
         {
           var ra = Find(a);
           var rb = Find(b);
@@ -470,7 +492,7 @@ namespace vrScraper.Services
         // Zweites Union-Find nur ueber sichere Paare: Gruppe ist sicher, wenn alle Mitglieder darueber verbunden sind
         var strongParent = Enumerable.Range(0, byVideo.Length).ToArray();
         int FindStrong(int x) { while (strongParent[x] != x) x = strongParent[x] = strongParent[strongParent[x]]; return x; }
-        foreach (var (a, b, _, strong) in pairs)
+        foreach (var (a, b, _, strong, _) in pairs)
         {
           if (!strong) continue;
           var ra = FindStrong(a);
@@ -478,7 +500,18 @@ namespace vrScraper.Services
           if (ra != rb) strongParent[ra] = rb;
         }
 
-        foreach (var (a, _, dist, _) in pairs)
+        // Drittes Union-Find fuer das automatische Zusammenfuehren nach einem Scrape
+        var autoParent = Enumerable.Range(0, byVideo.Length).ToArray();
+        int FindAuto(int x) { while (autoParent[x] != x) x = autoParent[x] = autoParent[autoParent[x]]; return x; }
+        foreach (var (a, b, _, _, autoSafe) in pairs)
+        {
+          if (!autoSafe) continue;
+          var ra = FindAuto(a);
+          var rb = FindAuto(b);
+          if (ra != rb) autoParent[ra] = rb;
+        }
+
+        foreach (var (a, _, dist, _, _) in pairs)
         {
           var root = Find(a);
           best[root] = best.TryGetValue(root, out var cur) ? Math.Min(cur, dist) : dist;
@@ -494,7 +527,8 @@ namespace vrScraper.Services
             Videos = DuplicateMerger.RankForKeep(g.Select(i => videos[byVideo[i].Id])),
             BestDistance = best[g.Key],
             // Ein als "keine Dublette" markiertes Paar kann ueber ein drittes Video in dieselbe Gruppe geraten - dann nie "sicher"
-            IsConfident = g.Select(FindStrong).Distinct().Count() == 1 && !ContainsIgnoredPair(g.Select(i => byVideo[i].Id).ToList())
+            IsConfident = g.Select(FindStrong).Distinct().Count() == 1 && !ContainsIgnoredPair(g.Select(i => byVideo[i].Id).ToList()),
+            IsAutoMergeSafe = g.Select(FindAuto).Distinct().Count() == 1 && !ContainsIgnoredPair(g.Select(i => byVideo[i].Id).ToList())
           })
           .Select(g =>
           {
@@ -545,6 +579,7 @@ namespace vrScraper.Services
             var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
             await DuplicateMerger.MergeAsync(context, keepId, duplicateIds);
           }
+          logger.LogInformation("Merged {Count} duplicate(s) into video {KeepId}: {Ids}", duplicateIds.Count, keepId, string.Join(", ", duplicateIds));
           affected.Add(keepId);
           affected.AddRange(duplicateIds);
           done++;
