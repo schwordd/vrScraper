@@ -64,6 +64,12 @@ def main():
     )
     manual = match.group(1).strip() if match else ""
 
+    # "<!-- manual-only -->" in the Unreleased section: use only the hand-written notes, no commit list
+    manual_only = "<!-- manual-only -->" in manual
+    if manual_only:
+        manual = manual.replace("<!-- manual-only -->", "").strip()
+        auto_lines = []
+
     # Combine: manual entries first, then auto-generated
     parts = []
     if manual:

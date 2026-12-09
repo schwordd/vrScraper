@@ -3,7 +3,7 @@
 VR video metadata scraper with web UI and VR headset integration (DeoVR, HereSphere).
 
 ## Features
-- **Scrape pipeline** - one button (and the nightly job) finds new videos via the Eporner API, loads their details, detects actresses, fingerprints thumbnails, syncs online status and counts duplicate suggestions.
+- **Scrape pipeline** - one button (and the nightly job) finds new videos via the site API, loads their details, detects actresses, fingerprints thumbnails, syncs online status and counts duplicate suggestions.
 - **Full refresh** - re-checks the whole library and the complete site catalog (missing videos, deleted videos, fresh details). Runs for hours, can be stopped and continued at any time and can stop itself after N hours.
 - **Duplicates** - finds re-uploads by comparing thumbnail frames. Suggestions are split into *sure* and *unsure*; sure groups can be merged in one go, mixed groups can be split. Merging hides the copies, combines tags/views/rating and moves your likes, plays and watchlists to the kept video; copies stay as playback fallback and can be unmerged.
 - **Your data is safe** - videos that are gone online are only deleted if they have no personal data (likes, plays, rating, history, watchlists); otherwise they stay hidden.

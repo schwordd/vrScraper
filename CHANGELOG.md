@@ -1,11 +1,42 @@
 # Changelog
 
 ## Unreleased
-- **Upgrade note:** back up `vrscraper.db` first; migrations run automatically. Run **Full refresh…** once afterwards to fill upload date, vote count, fps and thumbnail fingerprints for existing videos (several hours, resumable).
-- The nightly job now runs the scrape pipeline (API) instead of the 6-page listing scrape.
-- New **Library** area replaces the separate Duplicates, Enrichment and Tags menu entries: tabs for Scraping (full refresh, single steps, run log), Duplicates, Actresses, Tags, Titles and Hidden videos (moved from Settings). Home keeps a compact scrape status with the Scrape button. As long as no full refresh has completed, Home recommends it once with an estimate of its duration.
-- Duplicates that are certain (nearly identical frames, same duration ±2 s) are merged automatically after every scrape and full refresh - on by default, can be turned off in Settings → Speed & rating; every merge can be undone under Duplicates → Merged.
-- Actresses: Library → Actresses → "Duplicates & aliases" finds the same actress under different spellings (with video thumbnails); merging keeps one name and stores the other as an alias, so scrapes and detection never split her again. "All actresses" allows rename and remove.
+<!-- manual-only -->
+**Upgrade note:** back up `vrscraper.db` first - database migrations run automatically on startup. Afterwards run **Library → Scraping → Full refresh…** once (Home recommends it): it fills the new data for existing videos, adds missing videos from the site catalog and prepares duplicate suggestions. It takes several hours and can be stopped and continued at any time.
+
+**Scraping**
+- One **Scrape** button (also the nightly job) runs the complete pipeline: new videos via the site API, details, actress detection, thumbnail fingerprints, online status and duplicates
+- **Full refresh**: re-checks the whole library against the complete site catalog, resumable, can stop itself after N hours
+- Removed videos are found via the site's removed-videos list - the nightly run takes seconds instead of minutes; optional full status check in Settings
+- Videos with your likes, plays, ratings or watchlist entries are never deleted automatically; hidden videos stay hidden
+- One central, configurable request gap (Settings → Speed & rating), automatic back-off on errors
+
+**Duplicates**
+- Finds re-uploads by comparing thumbnail frames; suggestions split into *sure* and *unsure*, mixed groups can be split
+- Merging hides the copies, combines tags/views/rating and moves likes, plays and watchlists to the kept video; copies stay as playback fallback and can be unmerged
+- Certain duplicates (nearly identical frames, same duration) are merged automatically after every scrape - on by default, can be turned off in Settings
+
+**Actresses**
+- Detection from the site's performer directory with review list and suggestions
+- "Duplicates & aliases": the same actress under different spellings, with video thumbnails; merging keeps one name and stores the other as an alias
+- "All actresses": rename and remove
+
+**Ratings, tabs & recommendations**
+- Ratings weighted by vote count (Settings → Speed & rating); videos without votes count as unrated instead of 0 %
+- "Latest" sorts by upload date; upload date, vote count, resolution, fps and bitrate stored per video
+- Default tab "Unwatched" removed (identical to "Best Unwatched")
+- Recommendations and similar videos use the weighted rating and approved tags only
+
+**Interface**
+- New **Library** area (Scraping, Duplicates, Actresses, Tags, Titles, Hidden); Home shows a compact scrape status
+- Playback statistics page with session analytics, activity heatmap and calendar
+- Tag and actress filter counts combine all active filters
+
+**Fixes & maintenance**
+- Watchlist entries can no longer be lost when saving tabs or merging duplicates
+- Login page could show "Set Password" on first load after an update
+- Browser no longer shows a stale layout after an update (versioned CSS/JS)
+- Updated dependencies (.NET 10 packages incl. two security fixes, Bootstrap, video.js, SortableJS)
 
 ## v1.2.16 (2026-07-13)
 - Add watchlist exclude filters, hover video preview with camera pan, mark-as-seen button on cards and auto-refiltering grid
