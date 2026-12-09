@@ -1,12 +1,11 @@
 .dup-page {
-    padding: var(--space-6, 24px) clamp(16px, 3vw, 40px) var(--space-10, 40px);
-    max-width: 1180px;
-    margin: 0 auto;
+    /* Gleiche Breite/Einrueckung wie die anderen Library-Reiter */
+    padding-bottom: var(--space-10, 40px);
 }
 
 /* ---------------- Header ---------------- */
 .dup-head {
-    margin-bottom: var(--space-6, 24px);
+    margin-bottom: var(--space-4, 16px);
 }
 
 .dup-head p {
