@@ -270,6 +270,8 @@ namespace vrScraper.Services
       // Andere Schreibweisen (Aliase) gehoeren zu einer bestehenden Darstellerin: Treffer dort verknuepfen
       var aliasLinks = 0;
       var existingStarIds = (await context.Stars.AsNoTracking().Select(s => s.Id).ToListAsync(ct)).ToHashSet();
+      // Mehrere Aliase derselben Darstellerin koennen im selben Titel stehen - jede Verknuepfung nur einmal anlegen
+      var addedLinks = new HashSet<(long VideoId, long StarId)>();
       foreach (var alias in StarAliases.AliasNames.ToList())
       {
         ct.ThrowIfCancellationRequested();
@@ -281,7 +283,7 @@ namespace vrScraper.Services
         var hitIds = aliasHits.Select(i => index.Videos[i].Id).ToList();
         var already = (await context.VideoStars.AsNoTracking().Where(vs => vs.StarId == targetId && hitIds.Contains(vs.VideoId))
           .Select(vs => vs.VideoId).ToListAsync(ct)).ToHashSet();
-        foreach (var id in hitIds.Where(id => !already.Contains(id)))
+        foreach (var id in hitIds.Where(id => !already.Contains(id) && addedLinks.Add((id, targetId))))
         {
           context.VideoStars.Add(new DbVideoStar { VideoId = id, StarId = targetId, IsAutoDetected = true });
           affected.Add(id);
