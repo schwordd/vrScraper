@@ -2,41 +2,17 @@
 
 ## Unreleased
 <!-- manual-only -->
-**Upgrade note:** back up `vrscraper.db` first - database migrations run automatically on startup. Afterwards run **Library → Scraping → Full refresh…** once (Home recommends it): it fills the new data for existing videos, adds missing videos from the site catalog and prepares duplicate suggestions. It takes several hours and can be stopped and continued at any time.
+**Before updating:** back up `vrscraper.db`. After the update, run **Full refresh** once (Home shows a button) - takes several hours, can be paused.
 
-**Scraping**
-- One **Scrape** button (also the nightly job) runs the complete pipeline: new videos via the site API, details, actress detection, thumbnail fingerprints, online status and duplicates
-- **Full refresh**: re-checks the whole library against the complete site catalog, resumable, can stop itself after N hours
-- Removed videos are found via the site's removed-videos list - the nightly run takes seconds instead of minutes; optional full status check in Settings
-- Videos with your likes, plays, ratings or watchlist entries are never deleted automatically; hidden videos stay hidden
-- One central, configurable request gap (Settings → Speed & rating), automatic back-off on errors
-
-**Duplicates**
-- Finds re-uploads by comparing thumbnail frames; suggestions split into *sure* and *unsure*, mixed groups can be split
-- Merging hides the copies, combines tags/views/rating and moves likes, plays and watchlists to the kept video; copies stay as playback fallback and can be unmerged
-- Certain duplicates (nearly identical frames, same duration) are merged automatically after every scrape - on by default, can be turned off in Settings
-
-**Actresses**
-- Detection from the site's performer directory with review list and suggestions
-- "Duplicates & aliases": the same actress under different spellings, with video thumbnails; merging keeps one name and stores the other as an alias
-- "All actresses": rename and remove
-
-**Ratings, tabs & recommendations**
-- Ratings weighted by vote count (Settings → Speed & rating); videos without votes count as unrated instead of 0 %
-- "Latest" sorts by upload date; upload date, vote count, resolution, fps and bitrate stored per video
-- Default tab "Unwatched" removed (identical to "Best Unwatched")
-- Recommendations and similar videos use the weighted rating and approved tags only
-
-**Interface**
-- New **Library** area (Scraping, Duplicates, Actresses, Tags, Titles, Hidden); Home shows a compact scrape status
-- Playback statistics page with session analytics, activity heatmap and calendar
-- Tag and actress filter counts combine all active filters
-
-**Fixes & maintenance**
-- Watchlist entries can no longer be lost when saving tabs or merging duplicates
-- Login page could show "Set Password" on first load after an update
-- Browser no longer shows a stale layout after an update (versioned CSS/JS)
-- Updated dependencies (.NET 10 packages incl. two security fixes, Bootstrap, video.js, SortableJS)
+- **Duplicates:** re-uploads are found by thumbnail and merged into one video - automatically when certain, otherwise you decide. Likes, plays and watchlists move along; undo anytime.
+- **Faster, complete scraping:** one Scrape button (also nightly) finds all new videos and removes deleted ones in seconds.
+- **Your data is safe:** videos you liked, played or listed are never deleted.
+- **Better ratings:** weighted by number of votes; videos without votes are no longer shown as 0 %.
+- **Actresses:** better detection; spellings of the same actress can be merged; rename and remove.
+- **New Library area:** all maintenance in one place (scraping, duplicates, actresses, tags, titles, hidden videos).
+- **Statistics page** with playback history and activity calendar.
+- Tab "Unwatched" removed (same as "Best Unwatched"); "Latest" sorts by upload date.
+- Fixes: watchlists could lose entries, login page glitch after updates, outdated layout after updates. Updated dependencies incl. security fixes.
 
 ## v1.2.16 (2026-07-13)
 - Add watchlist exclude filters, hover video preview with camera pan, mark-as-seen button on cards and auto-refiltering grid
