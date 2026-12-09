@@ -427,26 +427,26 @@
         if (string.IsNullOrEmpty(scrapingStatus))
             return 0;
 
-        // Check if status contains a percentage pattern like "5/100 (5.0%)"
-        var match = System.Text.RegularExpressions.Regex.Match(scrapingStatus, @"(\d+)/(\d+)");
-        if (match.Success && match.Groups.Count >= 3)
+        // "5/100", "7788 / 12706" or "7.788 / 12.706" (culture thousands separators)
+        var match = System.Text.RegularExpressions.Regex.Match(scrapingStatus, @"(\d[\d.,]*)\s*/\s*(\d[\d.,]*)");
+        if (match.Success)
         {
-            if (int.TryParse(match.Groups[1].Value, out int current) &&
-                int.TryParse(match.Groups[2].Value, out int total) &&
+            static string Digits(string s) => new string(s.Where(char.IsDigit).ToArray());
+            if (long.TryParse(Digits(match.Groups[1].Value), out long current) &&
+                long.TryParse(Digits(match.Groups[2].Value), out long total) &&
                 total > 0)
             {
-                return (int)Math.Round((double)current / total * 100);
+                return (int)Math.Clamp(Math.Round((double)current / total * 100), 0, 100);
             }
         }
 
-        // Try to parse direct percentage
-        match = System.Text.RegularExpressions.Regex.Match(scrapingStatus, @"(\d+(\.\d+)?)%");
-        if (match.Success)
+        // Direct percentage, "61.3%" or "61,3%" depending on culture
+        match = System.Text.RegularExpressions.Regex.Match(scrapingStatus, @"(\d+(?:[.,]\d+)?)\s*%");
+        if (match.Success &&
+            double.TryParse(match.Groups[1].Value.Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double percentage))
         {
-            if (double.TryParse(match.Groups[1].Value, out double percentage))
-            {
-                return (int)Math.Round(percentage);
-            }
+            return (int)Math.Clamp(Math.Round(percentage), 0, 100);
         }
 
         return 0;
