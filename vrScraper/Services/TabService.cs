@@ -61,19 +61,38 @@ namespace vrScraper.Services
       }
     }
 
+    /// <summary>
+    /// Saves the settings edited on the tabs page. The video lists (watchlist entries, excluded videos) are not
+    /// edited there and are kept from the DB: the page's copy may be stale - videos added from the headset or
+    /// ids rewritten by a duplicate merge since the page was opened would otherwise be lost.
+    /// </summary>
     public async Task UpdateTab(DbVrTab tab)
     {
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
-      context.Tabs.Update(tab);
+      var current = await context.Tabs.FirstOrDefaultAsync(t => t.Id == tab.Id);
+      if (current == null) return;
+
+      current.Name = tab.Name;
+      current.Active = tab.Active;
+      current.Order = tab.Order;
+      current.TagWhitelist = tab.TagWhitelist;
+      current.TagBlacklist = tab.TagBlacklist;
+      current.ActressWhitelist = tab.ActressWhitelist;
+      current.ActressBlacklist = tab.ActressBlacklist;
+      current.SiteFilter = tab.SiteFilter;
       await context.SaveChangesAsync();
+
+      // Seite zeigt die aktuellen Listen (z. B. Anzahl der Watchlist-Videos)
+      tab.VideoWhitelist = current.VideoWhitelist;
+      tab.VideoBlacklist = current.VideoBlacklist;
 
       lock (_tabsLock)
       {
         var index = tabs.FindIndex(t => t.Id == tab.Id);
         if (index != -1)
         {
-          tabs[index] = tab;
+          tabs[index] = current;
         }
       }
     }
