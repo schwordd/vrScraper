@@ -15,8 +15,11 @@ namespace vrScraper.Scrapers
     /// <summary>Seconds per request to www.eporner.com: the configured gap plus a little processing.</summary>
     public static double SecondsPerRequest => vrScraper.Services.ResilientHttp.GetMinInterval("www.eporner.com").TotalSeconds + 0.2;
 
-    /// <summary>Seconds per video of the full refresh (API + page request through the host gate).</summary>
-    public static double FullRefreshSecondsPerVideo => 2 * SecondsPerRequest;
+    /// <summary>
+    /// Seconds per video of the full refresh (API + page request through the host gate). Measured Dec 2026:
+    /// ~59 videos/min at 0.5 s gap = ~1.0 s per video, i.e. about 1.5x <see cref="SecondsPerRequest"/>.
+    /// </summary>
+    public static double FullRefreshSecondsPerVideo => 1.5 * SecondsPerRequest;
 
     private string _pipelineStep = string.Empty;
     public string PipelineStep => _pipelineStep;
@@ -63,6 +66,7 @@ namespace vrScraper.Scrapers
     private const string FrStartedKey = "Site:eporner.com:FullRefreshStartedUtc";
     private const string FrStepKey = "Site:eporner.com:FullRefreshStep";
     private const string CatalogPageKey = "Site:eporner.com:CatalogScanPage";
+    private const string FrFinishedKey = "Site:eporner.com:FullRefreshFinishedUtc";
     private const int FullRefreshSteps = 7;
     /// <summary>Catalog pages are scanned until this many pages in a row contain no VR 4K video (older catalog).</summary>
     private const int CatalogEmptyPagesToStop = 100;
@@ -80,7 +84,9 @@ namespace vrScraper.Scrapers
       var total = await all.CountAsync();
       var remaining = started == null ? total : await all.CountAsync(v => v.LastScrapedUtc == null || v.LastScrapedUtc < started);
       var unparsed = await all.CountAsync(v => !v.ParsedDetails);
-      return new FullRefreshState(started, started == null ? 0 : step, total, remaining, catalogPage, unparsed);
+      var withoutUpload = await all.CountAsync(v => v.UploadedUtc == null);
+      DateTime? finished = DateTime.TryParse(settings.GetSettingValue(FrFinishedKey), null, System.Globalization.DateTimeStyles.RoundtripKind, out var f) ? f : null;
+      return new FullRefreshState(started, started == null ? 0 : step, total, remaining, catalogPage, unparsed, finished, withoutUpload);
     }
 
     public void StartFullRefresh(bool startOver, double? stopAfterHours)
@@ -182,6 +188,7 @@ namespace vrScraper.Scrapers
       await settings.SaveSetting(FrStartedKey, string.Empty);
       await settings.SaveSetting(FrStepKey, "1");
       await settings.SaveSetting(CatalogPageKey, "0");
+      await settings.SaveSetting(FrFinishedKey, DateTime.UtcNow.ToString("O"));
 
       _pipelineStep = string.Empty;
       _scrapingStatus = $"✓ Full refresh finished - {groups} duplicate suggestion(s) in Library → Duplicates";
@@ -406,5 +413,14 @@ namespace vrScraper.Scrapers
   }
 
   /// <summary>Progress of the full refresh. PausedStartedUtc is null when no run is open.</summary>
-  public record FullRefreshState(DateTime? PausedStartedUtc, int PausedStep, int VideosTotal, int VideosRemaining, int CatalogPage, int UnparsedVideos);
+  public record FullRefreshState(DateTime? PausedStartedUtc, int PausedStep, int VideosTotal, int VideosRemaining, int CatalogPage, int UnparsedVideos,
+    DateTime? LastFinishedUtc = null, int VideosWithoutUploadDate = 0)
+  {
+    /// <summary>
+    /// Home page recommendation: a paused run, or never completed and the library still lacks the data a full refresh
+    /// fills (empty library, or many videos without upload date - e.g. after updating from v1.2.x).
+    /// </summary>
+    public bool Recommended => PausedStartedUtc != null
+      || (LastFinishedUtc == null && (VideosTotal == 0 || VideosWithoutUploadDate > VideosTotal / 10));
+  }
 }

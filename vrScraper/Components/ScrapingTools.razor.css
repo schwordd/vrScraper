@@ -439,3 +439,51 @@ h4 {
 .library-link:hover {
     text-decoration: underline;
 }
+
+.fr-recommend {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    margin-top: 14px;
+    padding: 14px 16px;
+    border: 1px solid rgba(217, 119, 6, 0.35);
+    border-radius: var(--radius-md, 8px);
+    background: rgba(217, 119, 6, 0.06);
+}
+
+.fr-recommend-icon {
+    color: var(--color-primary);
+    font-size: 22px;
+    margin-top: 2px;
+}
+
+.fr-recommend-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.fr-recommend-title {
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.fr-recommend-body p {
+    margin: 0 0 4px;
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+}
+
+.fr-recommend-time {
+    color: var(--color-text) !important;
+}
+
+.fr-recommend-btn {
+    white-space: nowrap;
+    align-self: center;
+}
+
+@media (max-width: 768px) {
+    .fr-recommend {
+        flex-direction: column;
+    }
+}

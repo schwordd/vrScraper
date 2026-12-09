@@ -3,7 +3,7 @@
 ## Unreleased
 - **Upgrade note:** back up `vrscraper.db` first; migrations run automatically. Run **Full refresh…** once afterwards to fill upload date, vote count, fps and thumbnail fingerprints for existing videos (several hours, resumable).
 - The nightly job now runs the scrape pipeline (API) instead of the 6-page listing scrape.
-- New **Library** area replaces the separate Duplicates, Enrichment and Tags menu entries: tabs for Scraping (full refresh, single steps, run log), Duplicates, Actresses, Tags, Titles and Hidden videos (moved from Settings). Home keeps a compact scrape status with the Scrape button.
+- New **Library** area replaces the separate Duplicates, Enrichment and Tags menu entries: tabs for Scraping (full refresh, single steps, run log), Duplicates, Actresses, Tags, Titles and Hidden videos (moved from Settings). Home keeps a compact scrape status with the Scrape button. As long as no full refresh has completed, Home recommends it once with an estimate of its duration.
 
 ## v1.2.16 (2026-07-13)
 - Add watchlist exclude filters, hover video preview with camera pan, mark-as-seen button on cards and auto-refiltering grid

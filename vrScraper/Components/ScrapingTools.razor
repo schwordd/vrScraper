@@ -40,7 +40,7 @@
     </button>
 </div>
 
-@if (_fr != null && !Compact)
+@if (_fr != null)
 {
     var paused = _fr.PausedStartedUtc != null;
     <div class="full-refresh-warning">
@@ -85,6 +85,31 @@
         {
             <p class="frw-muted">Another operation is running - wait until it has finished or stop it first.</p>
         }
+    </div>
+}
+
+@if (Compact && _homeState != null && _fr == null && !Running)
+{
+    var pausedRun = _homeState.PausedStartedUtc != null;
+    <div class="fr-recommend">
+        <i class="icon-sparkles fr-recommend-icon"></i>
+        <div class="fr-recommend-body">
+            <div class="fr-recommend-title">
+                @(pausedRun ? $"Full refresh paused at step {_homeState.PausedStep}/7 - continue to finish it" : "Recommended once: Full refresh")
+            </div>
+            <p>
+                Makes your library complete and up to date in one go: compares the whole site catalog, adds every missing video,
+                refreshes details, actresses, upload dates and ratings of all videos and prepares the duplicate suggestions.
+                Your likes, plays and lists are never touched.
+            </p>
+            <p class="fr-recommend-time">
+                <i class="icon-clock"></i> Takes @FormatHours(EstimateTotal()) - runs in the background, can be stopped any time and continues where it stopped.
+                Afterwards the nightly scrape keeps everything current within minutes.
+            </p>
+        </div>
+        <button class="btn btn-primary fr-recommend-btn" @onclick="PrepareFullRefresh">
+            <i class="icon-refresh-cw"></i> @(pausedRun ? "Continue…" : "Show plan & start…")
+        </button>
     </div>
 }
 
@@ -267,6 +292,23 @@
         }
     }
 
+    private async Task RefreshRecommendationAsync()
+    {
+        try
+        {
+            if (SelectedScraper is IEpornerScraper eporner)
+            {
+                var state = await eporner.GetFullRefreshState();
+                _homeState = state.Recommended ? state : null;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch
+        {
+            // Nur Anzeige
+        }
+    }
+
     private static string Ago(DateTime utc)
     {
         var d = DateTime.UtcNow - utc;
@@ -295,11 +337,13 @@
     {
         if (Compact)
             await LoadIdleLineAsync();
-        // Pausierten Full refresh am Knopf anzeigen
+        // Pausierten Full refresh am Knopf anzeigen; Home: Empfehlung, falls nie komplett gelaufen
         if (SelectedScraper is IEpornerScraper eporner)
         {
             var state = await eporner.GetFullRefreshState();
             _frPausedStep = state.PausedStartedUtc != null ? state.PausedStep : 0;
+            if (Compact && state.Recommended)
+                _homeState = state;
         }
     }
 
@@ -361,6 +405,9 @@
     private static double SecondsPerCatalogPage => vrScraper.Scrapers.EpornerScraper.SecondsPerRequest + 1.0;
     private static double SecondsPerMissingVideo => vrScraper.Scrapers.EpornerScraper.SecondsPerRequest + 0.3;
     private const double CatalogPagesWithVr = 3400, MissingShare = 0.25;
+    /// <summary>VR 4K videos online at Eporner (catalog scan Dec 2026) - for the estimate of an empty library.</summary>
+    private const int CatalogVrVideos = 47000;
+    private vrScraper.Scrapers.FullRefreshState? _homeState;
 
     private void MainScrape(MouseEventArgs e)
     {
@@ -383,19 +430,23 @@
 
     private string StepClass(int step) => _fr?.PausedStartedUtc != null && step < _fr.PausedStep ? "frw-done" : "";
 
-    private TimeSpan EstimateCatalog() => _fr == null || (_fr.PausedStartedUtc != null && _fr.PausedStep > 2) ? TimeSpan.Zero
-        : TimeSpan.FromSeconds(Math.Max(200, CatalogPagesWithVr - _fr.CatalogPage + 100) * SecondsPerCatalogPage);
+    // Schaetzung fuer den offenen Plan-Dialog oder (Home) fuer die Empfehlung
+    private vrScraper.Scrapers.FullRefreshState? Est => _fr ?? _homeState;
+
+    private TimeSpan EstimateCatalog() => Est is not { } fr || (fr.PausedStartedUtc != null && fr.PausedStep > 2) ? TimeSpan.Zero
+        : TimeSpan.FromSeconds(Math.Max(200, CatalogPagesWithVr - fr.CatalogPage + 100) * SecondsPerCatalogPage);
 
     private TimeSpan EstimateMissing()
     {
-        if (_fr == null || (_fr.PausedStartedUtc != null && _fr.PausedStep > 3)) return TimeSpan.Zero;
-        var missing = _fr.PausedStartedUtc != null && _fr.PausedStep == 3 ? _fr.UnparsedVideos
-            : _fr.UnparsedVideos + (int)(_fr.VideosTotal * MissingShare / (1 - MissingShare));
+        if (Est is not { } fr || (fr.PausedStartedUtc != null && fr.PausedStep > 3)) return TimeSpan.Zero;
+        // Ohne Lauf: Anteil fehlender Videos schaetzen, bei leerer/kleiner DB fehlt fast der ganze Katalog
+        var missing = fr.PausedStartedUtc != null && fr.PausedStep == 3 ? fr.UnparsedVideos
+            : fr.UnparsedVideos + Math.Max((int)(fr.VideosTotal * MissingShare / (1 - MissingShare)), CatalogVrVideos - fr.VideosTotal);
         return TimeSpan.FromSeconds(missing * SecondsPerMissingVideo);
     }
 
-    private TimeSpan EstimateRefresh() => _fr == null || (_fr.PausedStartedUtc != null && _fr.PausedStep > 5) ? TimeSpan.Zero
-        : TimeSpan.FromSeconds(_fr.VideosRemaining * vrScraper.Scrapers.EpornerScraper.FullRefreshSecondsPerVideo);
+    private TimeSpan EstimateRefresh() => Est is not { } fr || (fr.PausedStartedUtc != null && fr.PausedStep > 5) ? TimeSpan.Zero
+        : TimeSpan.FromSeconds(fr.VideosRemaining * vrScraper.Scrapers.EpornerScraper.FullRefreshSecondsPerVideo);
 
     private TimeSpan EstimateTotal() => EstimateCatalog() + EstimateMissing() + EstimateRefresh() + TimeSpan.FromHours(1);
 
@@ -484,7 +535,10 @@
             StopStatusUpdates();
             _ = RefreshPausedStateAsync();
             if (Compact)
+            {
                 _ = LoadIdleLineAsync();
+                _ = RefreshRecommendationAsync();
+            }
         }
         _wasRunning = running;
 
