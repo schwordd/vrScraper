@@ -154,7 +154,7 @@
                 Scrape new
             </button>
             <button class="btn btn-sm btn-outline-secondary" @onclick="ApiStatusSync" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                    title="Checks ALL videos via the API (100 per request). Removes a video only if the API reports it removed AND its video page is gone too. Videos in a duplicate group or with your likes/plays are kept as 'removed online'.">
+                    title="Full check: asks the API for ALL videos (100 per request, ~15 min). Removes a video only if the API reports it removed AND its video page is gone too. (Scrape uses the faster removed-videos list instead.) Videos in a duplicate group or with your likes/plays are kept as 'removed online'.">
                 Sync status
             </button>
             <button class="btn btn-sm btn-outline-secondary" @onclick="ApiRescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"

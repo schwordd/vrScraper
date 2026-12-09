@@ -157,6 +157,14 @@
                 <span>votes</span>
             </div>
             <small class="tuning-hint">Below this many votes a site rating is pulled towards the average, above it counts mostly as is (default 20). Used for rating sorts, "best" lists and HereSphere stars.</small>
+
+            <label for="fullStatus">Nightly full status check</label>
+            <div class="tuning-input">
+                <div class="form-check form-switch mb-0">
+                    <input id="fullStatus" class="form-check-input" type="checkbox" checked="@_nightlyFullStatus" @onchange="OnNightlyFullStatusChanged" />
+                </div>
+            </div>
+            <small class="tuning-hint">Off (default): Scrape finds removed videos via the site's list of removed videos - one download, seconds. On: the nightly scrape instead asks the API for every single video (~500 requests, ~15 minutes). Full refresh always checks everything.</small>
         </div>
     </div>
 
@@ -342,6 +350,7 @@
     private async Task LoadSettings()
     {
         AllSettings = (await SettingService.GetAllSettings()).ToList();
+        _nightlyFullStatus = AllSettings.FirstOrDefault(s => s.Key == vrScraper.Scrapers.EpornerScraper.NightlyFullStatusSyncKey)?.Value == "true";
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         _requestGapSeconds = double.TryParse(AllSettings.FirstOrDefault(s => s.Key == ResilientHttp.EpornerIntervalSettingKey)?.Value,
             System.Globalization.NumberStyles.Float, inv, out var ms) && ms > 0 ? ms / 1000.0 : ResilientHttp.DefaultEpornerIntervalMs / 1000.0;
@@ -384,6 +393,14 @@
         if (!double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s)) return;
         _requestGapSeconds = Math.Clamp(s, 0.25, 30);
         await SettingService.SaveSetting(ResilientHttp.EpornerIntervalSettingKey, ((int)(_requestGapSeconds * 1000)).ToString());
+    }
+
+    private bool _nightlyFullStatus;
+
+    private async Task OnNightlyFullStatusChanged(ChangeEventArgs e)
+    {
+        _nightlyFullStatus = e.Value is true || e.Value?.ToString() == "true";
+        await SettingService.SaveSetting(vrScraper.Scrapers.EpornerScraper.NightlyFullStatusSyncKey, _nightlyFullStatus ? "true" : "false");
     }
 
     private async Task OnPriorVotesChanged(ChangeEventArgs e)

@@ -98,6 +98,48 @@ namespace vrScraper.Scrapers
              ?? throw new ScrapeBlockedException("Empty pornstar reply from Eporner API");
     }
 
+    /// <summary>Separate client for the large removed-videos list (~160 MB): long timeout, streamed.</summary>
+    private static readonly HttpClient ListHttp = CreateListClient();
+
+    private static HttpClient CreateListClient()
+    {
+      var client = new HttpClient(vrScraper.Services.ResilientHttp.CreateHandler()) { Timeout = TimeSpan.FromMinutes(15) };
+      client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36");
+      return client;
+    }
+
+    /// <summary>
+    /// Downloads the site's list of ALL removed video ids (one request, ~13 million ids, redirects to
+    /// /sitemap/removed.csv) and returns those contained in <paramref name="ourIds"/>. Streamed line by line,
+    /// so memory stays small. Throws if the list looks incomplete - then nothing may be deleted.
+    /// </summary>
+    public async Task<HashSet<string>> FindRemovedAsync(IReadOnlySet<string> ourIds, Action<long>? progress, CancellationToken ct)
+    {
+      using var response = await ListHttp.GetAsync(BaseUrl + "video/removed/?format=txt", HttpCompletionOption.ResponseHeadersRead, ct);
+      if (!response.IsSuccessStatusCode)
+        throw new ScrapeBlockedException($"Removed-videos list: HTTP {(int)response.StatusCode}");
+
+      var found = new HashSet<string>();
+      long lines = 0;
+      await using var stream = await response.Content.ReadAsStreamAsync(ct);
+      using var reader = new StreamReader(stream);
+      while (await reader.ReadLineAsync(ct) is { } line)
+      {
+        lines++;
+        var id = line.Trim();
+        if (id.Length > 0 && ourIds.Contains(id))
+          found.Add(id);
+        if (lines % 500_000 == 0)
+          progress?.Invoke(lines);
+      }
+
+      // Dez 2026: ~13,4 Mio. Eintraege - deutlich weniger heisst abgebrochen/kaputt
+      if (lines < 5_000_000)
+        throw new ScrapeBlockedException($"Removed-videos list looks incomplete ({lines:N0} lines) - nothing changed");
+      _logger.LogInformation("Removed-videos list: {Lines:N0} ids, {Found} of ours", lines, found.Count);
+      return found;
+    }
+
     private async Task<T?> GetJsonAsync<T>(string relativeUrl, CancellationToken ct)
     {
       var json = await GetStringAsync(relativeUrl, ct);

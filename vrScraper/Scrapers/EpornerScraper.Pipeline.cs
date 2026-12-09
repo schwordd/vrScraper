@@ -26,11 +26,15 @@ namespace vrScraper.Scrapers
 
     public void StartScrapePipeline() => _ = StartExclusive("Scrape", RunScrapePipeline);
 
+    /// <summary>Setting: the nightly scrape asks the status API for every video instead of using the removed-videos list.</summary>
+    public const string NightlyFullStatusSyncKey = "Site:eporner.com:NightlyFullStatusSync";
+
     // ------------------------------------------------------------------ Scrape (incremental, nightly)
 
     private async Task RunScrapePipeline(CancellationToken ct)
     {
       const int steps = 5;
+      var scheduled = IsScheduledScraping;
       var directory = serviceProvider.GetRequiredService<IPerformerDirectoryService>();
       var duplicates = serviceProvider.GetRequiredService<IDuplicateService>();
 
@@ -48,8 +52,10 @@ namespace vrScraper.Scrapers
       await Mirror(() => duplicates.HashingStatus, duplicates.RunHashingAsync(ct));
 
       // 4. Online verschwundene Videos aufraeumen
-      SetStep(4, steps, "Status sync");
-      await SyncStatusViaApi(ct);
+      // Standard: Delta ueber die Liste entfernter Videos (1 Anfrage). Komplett nur nachts, wenn in den Settings gewuenscht.
+      var fullStatus = scheduled && serviceProvider.GetRequiredService<ISettingService>().GetSettingValue(NightlyFullStatusSyncKey) == "true";
+      SetStep(4, steps, fullStatus ? "Status sync (full)" : "Status sync");
+      await SyncStatusViaApi(fullStatus, ct);
 
       // 5. Dubletten-Vorschlaege zaehlen (gemergt wird nie automatisch)
       SetStep(5, steps, "Duplicate check");

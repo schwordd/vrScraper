@@ -339,14 +339,20 @@ namespace vrScraper.Scrapers
 
     // ------------------------------------------------------------------ 2. status sync
 
+    /// <summary>Extra pause between status batches (on top of the central request gap).</summary>
+    private static readonly TimeSpan StatusBatchGap = TimeSpan.FromSeconds(1.5);
+
     /// <summary>
     /// Checks every Eporner video via the API status endpoint (100 per request).
     /// Deletes a video only when the API says removed/unknown AND its page answers 404.
     /// </summary>
-    /// <summary>Extra pause between status batches (on top of the central request gap).</summary>
-    private static readonly TimeSpan StatusBatchGap = TimeSpan.FromSeconds(1.5);
+    public Task SyncStatusViaApi(CancellationToken ct) => SyncStatusViaApi(full: true, ct);
 
-    public async Task SyncStatusViaApi(CancellationToken ct)
+    /// <summary>
+    /// <paramref name="full"/>: ask the status API for every video (~500 heavy requests, ~16 min). Otherwise (delta):
+    /// one download of the site's removed-videos list, only listed videos get their page checked.
+    /// </summary>
+    public async Task SyncStatusViaApi(bool full, CancellationToken ct)
     {
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
@@ -375,38 +381,63 @@ namespace vrScraper.Scrapers
       var reviveCandidates = new List<string>();
       int active = 0, unavailable = 0;
 
-      for (var i = 0; i < hashes.Count; i += 100)
+      if (full)
       {
-        ct.ThrowIfCancellationRequested();
-        var batch = hashes.Skip(i).Take(100).ToList();
-        var statuses = await Api.GetStatusAsync(batch, ct);
-        foreach (var hash in batch)
+        for (var i = 0; i < hashes.Count; i += 100)
         {
-          if (!statuses.TryGetValue(hash, out var s))
-            continue; // GetStatusAsync guarantees one entry per id
-          if (byHash[hash].Removed)
+          ct.ThrowIfCancellationRequested();
+          var batch = hashes.Skip(i).Take(100).ToList();
+          var statuses = await Api.GetStatusAsync(batch, ct);
+          foreach (var hash in batch)
           {
-            // Tombstone: nur interessant, wenn die API es wieder als aktiv meldet
+            if (!statuses.TryGetValue(hash, out var s))
+              continue; // GetStatusAsync guarantees one entry per id
+            if (byHash[hash].Removed)
+            {
+              // Tombstone: nur interessant, wenn die API es wieder als aktiv meldet
+              if (s.IsActive)
+                reviveCandidates.Add(hash);
+              continue;
+            }
             if (s.IsActive)
-              reviveCandidates.Add(hash);
-            continue;
+            {
+              active++;
+              if ((byHash[hash].ErrorCount ?? 0) > 0)
+                activeWithErrors.Add(byHash[hash].Id);
+            }
+            else if (s.IsGone)
+              gone.Add(hash);
+            else
+              unavailable++;
           }
-          if (s.IsActive)
+          _scrapingStatus = $"API status: {Math.Min(i + 100, hashes.Count)}/{hashes.Count} - active {active}, gone {gone.Count}, unavailable {unavailable}";
+          // Status-Abfragen mit 100 IDs sind schwer: im 0,5-s-Takt wurde die Verbindung nach ~90 s gekappt (Dez 2026).
+          // Eigene, groessere Pause nur hier - ~360 Abfragen fuer 36k Videos dauern so ~12 statt ~3 Minuten.
+          if (i + 100 < hashes.Count)
+            await Task.Delay(StatusBatchGap, ct);
+        }
+      }
+      else
+      {
+        // Delta: eine Liste ALLER entfernten Videos der Seite (1 Anfrage) statt ~500 schwerer Status-Abfragen.
+        // Danach wie gewohnt: jedes Video der Liste wird vor dem Loeschen auf seiner Seite gegengeprueft.
+        _scrapingStatus = "Removed-videos list: downloading...";
+        var removedIds = await Api.FindRemovedAsync(byHash.Keys.ToHashSet(),
+          lines => _scrapingStatus = $"Removed-videos list: {lines / 1_000_000.0:F1} million ids read...", ct);
+        foreach (var (hash, info) in byHash)
+        {
+          var listed = removedIds.Contains(hash);
+          if (info.Removed)
           {
-            active++;
-            if ((byHash[hash].ErrorCount ?? 0) > 0)
-              activeWithErrors.Add(byHash[hash].Id);
+            // Tombstone nicht mehr in der Liste: vielleicht wieder online - Seite pruefen
+            if (!listed)
+              reviveCandidates.Add(hash);
           }
-          else if (s.IsGone)
+          else if (listed)
             gone.Add(hash);
           else
-            unavailable++;
+            active++;
         }
-        _scrapingStatus = $"API status: {Math.Min(i + 100, hashes.Count)}/{hashes.Count} - active {active}, gone {gone.Count}, unavailable {unavailable}";
-        // Status-Abfragen mit 100 IDs sind schwer: im 0,5-s-Takt wurde die Verbindung nach ~90 s gekappt (Dez 2026).
-        // Eigene, groessere Pause nur hier - ~360 Abfragen fuer 36k Videos dauern so ~12 statt ~3 Minuten.
-        if (i + 100 < hashes.Count)
-          await Task.Delay(StatusBatchGap, ct);
       }
 
       // Videos die laut API abspielbar sind: Fehlermarkierung zuruecksetzen
