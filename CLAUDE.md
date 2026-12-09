@@ -61,7 +61,8 @@ VrScraper is an ASP.NET Core (.NET 10) / Blazor Server application that scrapes 
   - `Models/` — `DbVideoItem`, `DbStar`, `DbTag`, `DbVrTab`, `DbSetting` (many-to-many between videos↔stars and videos↔tags)
   - `Migrations/` — EF Core migrations (applied automatically at startup); strip the BOM from generated migration files
   - `Seed/DbDefaults.cs` — seeds default tabs and settings on startup
-- **Pages/** — Blazor pages: Index (scraping), Videos, Duplicates, Enrichment, Tags, Tabs, Statistics, Graph, Live, Settings, Login
+- **Pages/** — Blazor pages: Index (home: stats + compact scrape status), Videos, Tabs, Statistics, Graph, Live, Settings, Login, and the **Library** area (one nav entry, `LibraryTabs` tab bar, routes `/library/*`): Scraping, Duplicates, Actresses, Tags, Enrichment ("Titles"), Hidden. Old routes `/duplicates`, `/tags`, `/enrichment` still work.
+- **Release version:** the GitHub workflow bumps the patch version on every push to master; put e.g. `1.3.0` into `.github/next-version` to raise major/minor (the file is removed by the version commit)
 - **Components/** — ScrapingTools (Scrape / Full refresh / Advanced single steps, progress via timer poll), ActressDetection, ActressLeaderboard, VideoCard, VideoPlayer, TagOverview, ActorOverview and charts
 
 ### Key Design Decisions

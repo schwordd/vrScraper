@@ -9,22 +9,6 @@
     margin-bottom: var(--space-6, 24px);
 }
 
-.dup-head h1 {
-    font-size: clamp(20px, 2.6vw, 27px);
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    color: var(--color-text, #0f172a);
-    margin: 0 0 4px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.dup-head-icon {
-    color: var(--color-primary, #d97706);
-    font-size: 0.95em;
-}
-
 .dup-head p {
     color: var(--color-text-secondary, #475569);
     font-size: 13.5px;

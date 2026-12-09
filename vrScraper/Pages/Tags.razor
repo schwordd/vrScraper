@@ -1,4 +1,5 @@
 @page "/tags"
+@page "/library/tags"
 
 @using vrScraper.DB
 @using vrScraper.DB.Models
@@ -10,7 +11,7 @@
 @inject IServiceScopeFactory ScopeFactory
 @inject IVideoService VideoService
 
-<h3>Tag Management</h3>
+<vrScraper.Components.LibraryTabs />
 
 <div class="tags-container">
 

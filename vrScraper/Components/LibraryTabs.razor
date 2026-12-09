@@ -1,0 +1,41 @@
+@inject NavigationManager Nav
+@implements IDisposable
+
+<div class="library-head">
+    <h3>Library</h3>
+    <p>Keep the collection complete and clean: scraping, duplicates, actresses, tags and titles.</p>
+</div>
+<nav class="library-tabs">
+    @foreach (var (path, icon, label) in Tabs)
+    {
+        <a class="library-tab @(IsActive(path) ? "active" : "")" href="@path">
+            <i class="@icon"></i> @label
+        </a>
+    }
+</nav>
+
+@code {
+    private static readonly (string Path, string Icon, string Label)[] Tabs =
+    [
+        ("library/scraping", "icon-download", "Scraping"),
+        ("library/duplicates", "icon-copy", "Duplicates"),
+        ("library/actresses", "icon-users", "Actresses"),
+        ("library/tags", "icon-tag", "Tags"),
+        ("library/enrichment", "icon-sparkles", "Titles"),
+        ("library/hidden", "icon-eye-off", "Hidden")
+    ];
+
+    private bool IsActive(string path)
+    {
+        var relative = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].TrimEnd('/');
+        // "/library" alleine zeigt Scraping
+        return relative == path || (relative == "library" && path == "library/scraping");
+    }
+
+    protected override void OnInitialized() => Nav.LocationChanged += OnLocationChanged;
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) =>
+        InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Nav.LocationChanged -= OnLocationChanged;
+}

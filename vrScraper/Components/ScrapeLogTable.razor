@@ -1,0 +1,66 @@
+@using vrScraper.DB.Models
+@using vrScraper.Services.Interfaces
+@inject IScrapeLogService ScrapeLogService
+
+<h5 class="log-title"><i class="icon-history"></i> Recent scraping runs</h5>
+@if (_logs == null)
+{
+    <p class="log-muted">Loading…</p>
+}
+else if (_logs.Count == 0)
+{
+    <p class="log-muted">No runs yet.</p>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="scrape-log-table">
+            <thead>
+                <tr>
+                    <th>Site</th>
+                    <th>Trigger</th>
+                    <th>Started</th>
+                    <th>Duration</th>
+                    <th>Pages</th>
+                    <th>New</th>
+                    <th>Dupes</th>
+                    <th>Errors</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var log in _logs)
+                {
+                    <tr>
+                        <td>@log.Site</td>
+                        <td>@log.TriggerType</td>
+                        <td>@log.StartedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
+                        <td>@FormatLogDuration(log)</td>
+                        <td>@log.PagesScraped</td>
+                        <td>@log.NewVideos</td>
+                        <td>@log.DuplicatesSkipped</td>
+                        <td>@log.Errors</td>
+                        <td><span class="log-status log-status-@log.Status.ToLowerInvariant()">@log.Status</span></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [Parameter] public int Count { get; set; } = 10;
+
+    private List<DbScrapeLog>? _logs;
+
+    protected override async Task OnInitializedAsync() => _logs = await ScrapeLogService.GetRecentLogs(Count);
+
+    private static string FormatLogDuration(DbScrapeLog log)
+    {
+        if (!log.FinishedUtc.HasValue) return "...";
+        var d = log.FinishedUtc.Value - log.StartedUtc;
+        if (d.TotalHours >= 1) return $"{(int)d.TotalHours}h {d.Minutes}m";
+        if (d.TotalMinutes >= 1) return $"{(int)d.TotalMinutes}m {d.Seconds}s";
+        return $"{(int)d.TotalSeconds}s";
+    }
+}

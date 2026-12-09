@@ -21,33 +21,9 @@
             </NavLink>
         </li>
         <li class="nav-item">
-            <NavLink class="nav-link" href="tags" @onclick="HandleNavigation">
-                <i class="nav-icon icon-tag"></i>
-                <span class="nav-text">Tags</span>
-            </NavLink>
-        </li>
-        <li class="nav-item">
             <NavLink class="nav-link" href="tabs" @onclick="HandleNavigation">
                 <i class="nav-icon icon-layout-list"></i>
                 <span class="nav-text">VR Tabs</span>
-            </NavLink>
-        </li>
-        <li class="nav-item">
-            <NavLink class="nav-link" href="duplicates" @onclick="HandleNavigation">
-                <i class="nav-icon icon-copy"></i>
-                <span class="nav-text">Duplicates</span>
-            </NavLink>
-        </li>
-        <li class="nav-item">
-            <NavLink class="nav-link" href="enrichment" @onclick="HandleNavigation">
-                <i class="nav-icon icon-wand-sparkles"></i>
-                <span class="nav-text">Enrichment</span>
-            </NavLink>
-        </li>
-        <li class="nav-item">
-            <NavLink class="nav-link" href="settings" @onclick="HandleNavigation">
-                <i class="nav-icon icon-settings"></i>
-                <span class="nav-text">Settings</span>
             </NavLink>
         </li>
         <li class="nav-item">
@@ -61,6 +37,18 @@
                 <i class="nav-icon icon-git-fork"></i>
                 <span class="nav-text">Graph</span>
                 <span class="nav-badge">ALPHA</span>
+            </NavLink>
+        </li>
+        <li class="nav-item">
+            <NavLink class="nav-link" href="library" Match="NavLinkMatch.Prefix" @onclick="HandleNavigation">
+                <i class="nav-icon icon-library"></i>
+                <span class="nav-text">Library</span>
+            </NavLink>
+        </li>
+        <li class="nav-item">
+            <NavLink class="nav-link" href="settings" @onclick="HandleNavigation">
+                <i class="nav-icon icon-settings"></i>
+                <span class="nav-text">Settings</span>
             </NavLink>
         </li>
     </ul>

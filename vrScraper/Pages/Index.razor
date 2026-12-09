@@ -5,7 +5,6 @@
 @using vrScraper.Services
 @using vrScraper.Services.Interfaces
 @inject IVideoService VideoService
-@inject IScrapeLogService ScrapeLogService
 @inject IDailySnapshotService DailySnapshotService
 
 <h3>Home</h3>
@@ -13,7 +12,7 @@
 <div class="row">
     <div class="col-12">
         <div class="vr-panel p-3 mb-3">
-            <ScrapingTools />
+            <ScrapingTools Compact="true" />
         </div>
     </div>
 </div>
@@ -117,52 +116,6 @@
     </div>
 </div>
 
-@if (_recentLogs.Count > 0)
-{
-    <div class="collapsible-section">
-        <h5 class="collapsible-header" @onclick="() => _scrapeLogOpen = !_scrapeLogOpen">
-            <i class="@(_scrapeLogOpen ? "icon-chevron-down" : "icon-chevron-right")"></i>
-            Recent Scraping Runs
-        </h5>
-        @if (_scrapeLogOpen)
-        {
-            <div class="table-responsive">
-                <table class="scrape-log-table">
-                    <thead>
-                        <tr>
-                            <th>Site</th>
-                            <th>Trigger</th>
-                            <th>Started</th>
-                            <th>Duration</th>
-                            <th>Pages</th>
-                            <th>New</th>
-                            <th>Dupes</th>
-                            <th>Errors</th>
-                            <th>Status</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var log in _recentLogs)
-                        {
-                            <tr>
-                                <td>@log.Site</td>
-                                <td>@log.TriggerType</td>
-                                <td>@log.StartedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
-                                <td>@FormatLogDuration(log)</td>
-                                <td>@log.PagesScraped</td>
-                                <td>@log.NewVideos</td>
-                                <td>@log.DuplicatesSkipped</td>
-                                <td>@log.Errors</td>
-                                <td><span class="log-status log-status-@log.Status.ToLowerInvariant()">@log.Status</span></td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-    </div>
-}
-
 <div class="vr-panel p-3 mb-3">
     <DailyTrendChart Data="_trendData" Title="Library trend (last 30 days)" />
 </div>
@@ -177,11 +130,9 @@
     private string LibrarySize = "0h";
     private string EnrichedPercent = "0%";
 
-    private List<DbScrapeLog> _recentLogs = new();
     private List<DbDailySnapshot> _trendData = new();
     private bool _tasteOpen = false;
     private bool _leaderboardOpen = false;
-    private bool _scrapeLogOpen = false;
     private bool _tagsOpen = false;
     private bool _actorsOpen = false;
 
@@ -235,16 +186,7 @@
 
         _sourceDistribution = siteCounts;
 
-        _recentLogs = await ScrapeLogService.GetRecentLogs(10);
         _trendData = await DailySnapshotService.GetLastSnapshots(30);
     }
-
-    private static string FormatLogDuration(DbScrapeLog log)
-    {
-        if (!log.FinishedUtc.HasValue) return "...";
-        var d = log.FinishedUtc.Value - log.StartedUtc;
-        if (d.TotalHours >= 1) return $"{(int)d.TotalHours}h {d.Minutes}m";
-        if (d.TotalMinutes >= 1) return $"{(int)d.TotalMinutes}m {d.Seconds}s";
-        return $"{(int)d.TotalSeconds}s";
-    }
 }
+

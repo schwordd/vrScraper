@@ -1,0 +1,60 @@
+.log-title {
+    font-size: 1rem;
+    margin-bottom: 12px;
+}
+
+.log-muted {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+}
+
+.scrape-log-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--font-size-sm);
+}
+
+.scrape-log-table th,
+.scrape-log-table td {
+    padding: 0.4rem 0.6rem;
+    text-align: left;
+    border-bottom: 1px solid var(--color-border);
+    white-space: nowrap;
+}
+
+.scrape-log-table th {
+    color: var(--color-text-secondary);
+    font-weight: 600;
+    font-size: var(--font-size-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.log-status {
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--radius-full);
+}
+
+.log-status-completed {
+    color: var(--color-success);
+    background: rgba(22, 163, 74, 0.1);
+}
+
+.log-status-running {
+    color: var(--color-primary);
+    background: rgba(217, 119, 6, 0.1);
+}
+
+.log-status-failed,
+.log-status-error,
+.log-status-blocked {
+    color: var(--color-danger);
+    background: rgba(220, 38, 38, 0.1);
+}
+
+.log-status-cancelled {
+    color: var(--color-text-muted);
+    background: rgba(148, 163, 184, 0.1);
+}

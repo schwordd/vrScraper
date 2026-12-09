@@ -1,4 +1,5 @@
 @page "/enrichment"
+@page "/library/enrichment"
 
 @using vrScraper.Services
 @using vrScraper.Normalization.Interfaces
@@ -9,7 +10,7 @@
 @inject IServiceProvider ServiceProvider
 @inject IVideoService VideoService
 
-<h3>Data Enrichment</h3>
+<vrScraper.Components.LibraryTabs />
 
 <div class="enrichment-container">
 
@@ -96,8 +97,6 @@
         </div>
     </div>
 
-    <!-- Actress detection: performer directory + suggestions -->
-    <vrScraper.Components.ActressDetection />
 
     @*
     <!-- ThePornDB Enrichment Section — disabled, still alpha -->

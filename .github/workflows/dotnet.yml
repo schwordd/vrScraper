@@ -8,6 +8,7 @@ on:
       - 'vrScraper/VERSION'
       - 'CHANGELOG.md'
       - 'readme.md'
+      - '.github/next-version'
 
 env:
   # Force Node24 runtime for actions that still bundle Node20 (docker/* majors).
@@ -56,6 +57,15 @@ jobs:
           done
         fi
 
+        # Optional: .github/next-version (e.g. "1.3.0") raises major/minor for this release; removed afterwards
+        if [ -f .github/next-version ]; then
+          REQUESTED=$(tr -d ' \r\n' < .github/next-version)
+          if [ -n "$REQUESTED" ] && ! git rev-parse "v$REQUESTED" >/dev/null 2>&1; then
+            echo "Using requested version from .github/next-version: $REQUESTED"
+            NEXT_VERSION="$REQUESTED"
+          fi
+        fi
+
         echo "Determined next version: $NEXT_VERSION"
         echo "NEXT_VERSION=$NEXT_VERSION" >> $GITHUB_ENV
 
@@ -75,6 +85,7 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
       run: |
         git add vrScraper/VERSION CHANGELOG.md readme.md
+        if [ -f .github/next-version ]; then git rm -q .github/next-version; fi
         git commit -m "Update version to $NEXT_VERSION"
         git push origin master
 

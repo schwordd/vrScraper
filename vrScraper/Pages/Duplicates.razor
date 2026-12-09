@@ -1,4 +1,5 @@
 @page "/duplicates"
+@page "/library/duplicates"
 @implements IDisposable
 @using System.Globalization
 @using vrScraper.DB.Models
@@ -8,11 +9,12 @@
 @inject IVideoService VideoService
 @inject IJSRuntime JS
 
+<vrScraper.Components.LibraryTabs />
+
 <div class="dup-page">
 
     <div class="dup-head">
         <div>
-            <h1><i class="icon-copy dup-head-icon"></i> Duplicates</h1>
             <p>Finds re-uploads of the same video by comparing thumbnail frames - independent of title and tags. Merging hides the copies, combines tags, views and rating, moves your likes, plays and watchlists to the kept video and keeps the copies as playback fallback.</p>
         </div>
     </div>

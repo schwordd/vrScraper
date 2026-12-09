@@ -422,3 +422,20 @@ h4 {
 .site-select {
     width: auto;
 }
+
+.compact-status {
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-sm);
+}
+
+.library-link {
+    margin-left: auto;
+    font-size: var(--font-size-sm);
+    color: var(--color-primary);
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.library-link:hover {
+    text-decoration: underline;
+}

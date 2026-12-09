@@ -53,7 +53,7 @@ namespace vrScraper.Scrapers
       var groups = await duplicates.CountSuggestions(ct);
 
       _pipelineStep = string.Empty;
-      _scrapingStatus = $"✓ Scrape finished - {LastProcessedVideoIds.Count} new/updated videos, {groups} duplicate suggestion(s) on the Duplicates page";
+      _scrapingStatus = $"✓ Scrape finished - {LastProcessedVideoIds.Count} new/updated videos, {groups} duplicate suggestion(s) in Library → Duplicates";
       logger.LogInformation("Scrape pipeline finished: {New} new videos, {Groups} duplicate suggestions", LastProcessedVideoIds.Count, groups);
       await Task.Delay(8000, CancellationToken.None);
     }
@@ -184,7 +184,7 @@ namespace vrScraper.Scrapers
       await settings.SaveSetting(CatalogPageKey, "0");
 
       _pipelineStep = string.Empty;
-      _scrapingStatus = $"✓ Full refresh finished - {groups} duplicate suggestion(s) on the Duplicates page";
+      _scrapingStatus = $"✓ Full refresh finished - {groups} duplicate suggestion(s) in Library → Duplicates";
       logger.LogInformation("Full refresh finished (started {Started:u}), {Groups} duplicate suggestions", startedUtc, groups);
       await Task.Delay(8000, CancellationToken.None);
     }
