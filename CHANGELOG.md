@@ -1,7 +1,8 @@
 # Changelog
 
 ## Unreleased
-<!-- manual-only -->
+
+## v1.3.0 (2026-12-09)
 **Before updating:** back up `vrscraper.db`. The database is upgraded automatically on first start. Afterwards run **Full refresh** once - Home shows a button with the expected duration (several hours). It runs in the background and can be stopped and continued at any time.
 
 **Duplicates**
