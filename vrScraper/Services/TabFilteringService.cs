@@ -72,18 +72,6 @@ namespace vrScraper.Services
               var list = allItems.OrderByDescending(a => a.PlayCount).Where(a => a.PlayCount > 0).ToList();
               tabs.Add((t.Name, list));
             }
-            else if (t.Name == "Unwatched")
-            {
-              var allUnwatched = allItems.Where(x => x.PlayCount == 0);
-              var mean = RatingScore.Mean(allItems);
-              // Ohne Stimmen zaehlt der Durchschnitt (RatingScore.Weighted) - neue Videos fallen nicht heraus
-              var list = allUnwatched
-                  .OrderByDescending(a => RatingScore.Weighted(a, mean))
-                  .ThenByDescending(a => a.Views ?? 0)
-                  .ToList();
-
-              tabs.Add((t.Name, list));
-            }
             else if (t.Name == "Latest Unwatched")
             {
               var allUnwatched = allItems.Where(x => x.PlayCount == 0);

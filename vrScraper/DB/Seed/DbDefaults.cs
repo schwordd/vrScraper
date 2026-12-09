@@ -291,28 +291,10 @@ namespace vrScraper.DB.Seed
         tab!.Order = -45;
       }
 
-      if (defaultTabs.Exists(a => a.Name == "Unwatched") == false)
-      {
-        db.Tabs.Add(new Models.DbVrTab()
-        {
-          Type = "DEFAULT",
-          Name = "Unwatched",
-          Active = true,
-          Order = -40,
-          ActressBlacklist = "[]",
-          ActressWhitelist = "[]",
-          TagBlacklist = "[]",
-          TagWhitelist = "[]",
-          VideoBlacklist = "[]",
-          VideoWhitelist = "[]",
-          SiteFilter = "[]"
-        });
-      }
-      else
-      {
-        var tab = db.Tabs.Where(a => a.Name == "Unwatched").FirstOrDefault();
-        tab!.Order = -40;
-      }
+      // "Unwatched" war identisch mit "Best Unwatched" - entfernt (nur der Standard-Tab, eigene Tabs bleiben)
+      var obsoleteUnwatched = db.Tabs.Where(a => a.Type == "DEFAULT" && a.Name == "Unwatched").ToList();
+      if (obsoleteUnwatched.Count > 0)
+        db.Tabs.RemoveRange(obsoleteUnwatched);
 
       if (defaultTabs.Exists(a => a.Name == "Latest Unwatched") == false)
       {
