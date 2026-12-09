@@ -33,7 +33,9 @@ namespace vrScraper.Middleware
       var path = context.Request.Path.Value ?? "/";
 
       // Always allow static/auth paths
-      if (_allowedPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase))
+      // Ganze Pfadsegmente vergleichen: "/lib" darf nicht "/library" freigeben
+      if (_allowedPrefixes.Any(p => path.Equals(p, StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith(p + "/", StringComparison.OrdinalIgnoreCase))
           || path.Contains('.'))
       {
         await _next(context);
