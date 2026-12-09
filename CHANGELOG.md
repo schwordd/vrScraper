@@ -2,17 +2,47 @@
 
 ## Unreleased
 <!-- manual-only -->
-**Before updating:** back up `vrscraper.db`. After the update, run **Full refresh** once (Home shows a button) - takes several hours, can be paused.
+**Before updating:** back up `vrscraper.db`. The database is upgraded automatically on first start. Afterwards run **Full refresh** once - Home shows a button with the expected duration (several hours). It runs in the background and can be stopped and continued at any time.
 
-- **Duplicates:** re-uploads are found by thumbnail and merged into one video - automatically when certain, otherwise you decide. Likes, plays and watchlists move along; undo anytime.
-- **Faster, complete scraping:** one Scrape button (also nightly) finds all new videos and removes deleted ones in seconds.
-- **Your data is safe:** videos you liked, played or listed are never deleted.
-- **Better ratings:** weighted by number of votes; videos without votes are no longer shown as 0 %.
-- **Actresses:** better detection; spellings of the same actress can be merged; rename and remove.
-- **New Library area:** all maintenance in one place (scraping, duplicates, actresses, tags, titles, hidden videos).
-- **Statistics page** with playback history and activity calendar.
-- Tab "Unwatched" removed (same as "Best Unwatched"); "Latest" sorts by upload date.
-- Fixes: watchlists could lose entries, login page glitch after updates, outdated layout after updates. Updated dependencies incl. security fixes.
+**Duplicates**
+- Re-uploads of the same video are found by comparing thumbnail frames - independent of title and tags.
+- Certain duplicates are merged automatically after every scrape (can be turned off in Settings). Less certain ones are shown in Library → Duplicates, marked *sure* or *unsure*, with "Merge all sure" and a split option for mixed groups.
+- Merging keeps the best copy (resolution, fps, bitrate), hides the others and combines tags, views and rating. Your likes, plays and watchlist entries move to the kept video. Hidden copies stay as playback fallback, and every merge can be undone.
+
+**Scraping**
+- One **Scrape** button - and the nightly job - now runs everything: finds all new videos via the site API (no more gaps), loads details, detects actresses, checks for duplicates and removes videos that were deleted online.
+- Deleted videos are detected with the site's removed-videos list: the nightly run takes about a minute instead of a quarter of an hour.
+- **Full refresh** compares the library with the complete site catalog, adds missing videos and refreshes all details. It is resumable and can stop itself after a set number of hours.
+- One adjustable pause between requests (Settings → Speed & rating) with automatic slow-down on errors.
+
+**Your data is safe**
+- Videos you liked, played, rated or put on a watchlist are never deleted automatically - if they disappear online, they are kept hidden.
+- "Delete" in the grid and in HereSphere now hides a video (restore under Library → Hidden); it never comes back through a scrape.
+
+**Ratings & tabs**
+- Ratings are weighted by the number of votes: 100 % from 3 votes no longer beats 95 % from 2,000 votes. Adjustable in Settings.
+- Videos without any vote count as unrated instead of 0 %.
+- "Latest" sorts by the upload date on the site, not by when the video was scraped.
+- New per-video data: upload date, vote count, resolution, fps and bitrate.
+- Default tab "Unwatched" removed - it was identical to "Best Unwatched".
+- Recommendations use the weighted rating and approved tags only.
+
+**Actresses**
+- Many more actresses are detected in titles, using the site's performer directory. New detections can be reviewed, suggestions accepted.
+- **Duplicates & aliases:** the same actress under different spellings is found and shown with video thumbnails. Merging keeps one name; the other becomes an alias, so she is never split again.
+- **All actresses:** search, rename and remove wrong names.
+
+**Interface**
+- New **Library** area with tabs: Scraping, Duplicates, Actresses, Tags, Titles and Hidden. Settings only contains settings now.
+- Home shows a compact scrape status with the time of the last and next scrape.
+- New **Statistics** page: playback sessions, activity heatmap and calendar.
+- Tag and actress filter counts on the Videos page take all active filters into account.
+
+**Fixes**
+- Watchlist entries could get lost when saving tab settings while videos were added from the headset.
+- The login page could show "Set Password" on the first load after an update.
+- Browsers could show the old layout for days after an update.
+- Updated dependencies, including two security fixes (SQLite, OpenAPI).
 
 ## v1.2.16 (2026-07-13)
 - Add watchlist exclude filters, hover video preview with camera pan, mark-as-seen button on cards and auto-refiltering grid
