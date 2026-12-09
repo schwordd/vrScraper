@@ -151,6 +151,13 @@
                             @group.Videos.Count videos · @SimilarityText(group.BestDistance)
                         </span>
                         <div class="dup-group-actions">
+                            @if (_splitChoice.TryGetValue(group, out var splitIds) && splitIds.Count > 0)
+                            {
+                                <button class="btn btn-sm btn-warning" @onclick="() => SplitGroup(group)"
+                                        title="The selected videos become their own group - the two parts are never suggested together again">
+                                    <i class="icon-split"></i> Split off @splitIds.Count selected
+                                </button>
+                            }
                             <button class="btn btn-sm btn-outline-secondary" @onclick="() => CheckQuality(group)" title="Load fps and bitrate of these videos from the site and re-rank">
                                 <i class="icon-gauge"></i> Check quality
                             </button>
@@ -167,7 +174,8 @@
                         @foreach (var video in group.Videos)
                         {
                             var isKeep = video.Id == keepId;
-                            <div class="dup-card @(isKeep ? "keep" : "")" @key="video.Id">
+                            var isSplit = _splitChoice.TryGetValue(group, out var sel) && sel.Contains(video.Id);
+                            <div class="dup-card @(isKeep ? "keep" : "") @(isSplit ? "split" : "")" @key="video.Id">
                                 <div class="dup-thumb">
                                     <img src="@video.Thumbnail" alt="" loading="lazy" />
                                     <span class="dup-duration">@FormatDuration(video.Duration)</span>
@@ -214,6 +222,10 @@
                                                 <i class="icon-check"></i> Keep this
                                             </button>
                                         }
+                                        <button class="btn btn-sm @(isSplit ? "btn-warning" : "btn-outline-secondary")" @onclick="() => ToggleSplit(group, video.Id)"
+                                                title="Mark for splitting off: a mixed group (e.g. two different scenes) is cut into two groups">
+                                            <i class="icon-split"></i>
+                                        </button>
                                         <button class="btn btn-sm btn-outline-secondary" @onclick="() => _titleChoice[group] = video.NormalizedTitle ?? video.Title"
                                                 title="Use this title for the merged video">
                                             <i class="icon-type"></i> Use title
@@ -467,6 +479,53 @@
     private List<MergedGroup>? _merged;
     private readonly Dictionary<DuplicateGroup, long> _keepChoice = new();
     private readonly Dictionary<DuplicateGroup, string> _titleChoice = new();
+    private readonly Dictionary<DuplicateGroup, HashSet<long>> _splitChoice = new();
+
+    private void ToggleSplit(DuplicateGroup group, long videoId)
+    {
+        if (!_splitChoice.TryGetValue(group, out var set))
+            _splitChoice[group] = set = [];
+        if (!set.Remove(videoId))
+            set.Add(videoId);
+    }
+
+    private async Task SplitGroup(DuplicateGroup group)
+    {
+        if (!_splitChoice.TryGetValue(group, out var set) || set.Count == 0) return;
+        var splitOff = group.Videos.Where(v => set.Contains(v.Id)).ToList();
+        var remaining = group.Videos.Where(v => !set.Contains(v.Id)).ToList();
+        if (remaining.Count == 0)
+        {
+            await JS.InvokeVoidAsync("alert", "Leave at least one video unselected - the selected ones are split off from the rest.");
+            return;
+        }
+
+        try
+        {
+            await DuplicateService.SplitGroup(splitOff.Select(v => v.Id).ToList(), remaining.Select(v => v.Id).ToList());
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("alert", $"Split failed: {ex.Message}");
+            return;
+        }
+
+        // Lokal aufteilen - einzelne Videos fallen raus (sie sind keine Dublette mehr)
+        _splitChoice.Remove(group);
+        _keepChoice.Remove(group);
+        _titleChoice.Remove(group);
+        var index = _groups!.IndexOf(group);
+        _groups.RemoveAt(index);
+        foreach (var part in new[] { splitOff, remaining }.Where(p => p.Count >= 2).Reverse())
+        {
+            _groups.Insert(index, new DuplicateGroup
+            {
+                Videos = DuplicateMerger.RankForKeep(part),
+                BestDistance = group.BestDistance,
+                IsConfident = false
+            });
+        }
+    }
     private Timer? _timer;
     private bool _wasHashing;
 
@@ -547,6 +606,7 @@
     {
         _keepChoice.Clear();
         _titleChoice.Clear();
+        _splitChoice.Clear();
         _shown = PageSize;
         _groups = await DuplicateService.FindDuplicates(_maxDistance);
     });

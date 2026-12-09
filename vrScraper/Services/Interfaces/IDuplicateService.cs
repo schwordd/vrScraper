@@ -25,6 +25,9 @@ namespace vrScraper.Services.Interfaces
     /// <summary>Marks all videos of a group as "not duplicates of each other".</summary>
     Task IgnoreGroup(IReadOnlyList<long> videoIds);
 
+    /// <summary>Splits a suggested group: the two parts are never suggested together again, each part stays a duplicate group.</summary>
+    Task SplitGroup(IReadOnlyList<long> splitOffIds, IReadOnlyList<long> remainingIds);
+
     /// <summary>Merges the duplicates into the kept video (hidden, personal data moves, playback fallback).</summary>
     Task MergeGroup(long keepId, IReadOnlyList<long> duplicateIds, string? preferredTitle = null);
 

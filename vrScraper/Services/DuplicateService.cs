@@ -607,20 +607,35 @@ namespace vrScraper.Services
       await serviceProvider.GetRequiredService<ITabService>().Initialize();
     }
 
-    public async Task IgnoreGroup(IReadOnlyList<long> videoIds)
+    public Task IgnoreGroup(IReadOnlyList<long> videoIds)
     {
+      var ids = videoIds.Distinct().ToList();
+      var pairs = new List<(long, long)>();
+      for (var i = 0; i < ids.Count; i++)
+        for (var j = i + 1; j < ids.Count; j++)
+          pairs.Add((ids[i], ids[j]));
+      return IgnorePairs(pairs);
+    }
+
+    public Task SplitGroup(IReadOnlyList<long> splitOffIds, IReadOnlyList<long> remainingIds) =>
+      // Nur die Paare ZWISCHEN den Teilen ignorieren - innerhalb jedes Teils bleiben es Dubletten
+      IgnorePairs(splitOffIds.SelectMany(a => remainingIds.Where(b => b != a).Select(b => (a, b))).ToList());
+
+    private async Task IgnorePairs(IReadOnlyCollection<(long, long)> pairs)
+    {
+      if (pairs.Count == 0) return;
+      var normalized = pairs.Select(p => p.Item1 < p.Item2 ? p : (p.Item2, p.Item1)).ToHashSet();
+      var ids = normalized.SelectMany(p => new[] { p.Item1, p.Item2 }).Distinct().ToList();
+
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
       var existing = (await context.DuplicateIgnores.AsNoTracking()
-          .Where(i => videoIds.Contains(i.VideoIdA) && videoIds.Contains(i.VideoIdB))
+          .Where(i => ids.Contains(i.VideoIdA) && ids.Contains(i.VideoIdB))
           .Select(i => new { i.VideoIdA, i.VideoIdB }).ToListAsync())
         .Select(i => (i.VideoIdA, i.VideoIdB)).ToHashSet();
 
-      var ids = videoIds.Distinct().OrderBy(i => i).ToList();
-      for (var i = 0; i < ids.Count; i++)
-        for (var j = i + 1; j < ids.Count; j++)
-          if (!existing.Contains((ids[i], ids[j])))
-            context.DuplicateIgnores.Add(new DbDuplicateIgnore { VideoIdA = ids[i], VideoIdB = ids[j], CreatedUtc = DateTime.UtcNow });
+      foreach (var (a, b) in normalized.Where(p => !existing.Contains(p)))
+        context.DuplicateIgnores.Add(new DbDuplicateIgnore { VideoIdA = a, VideoIdB = b, CreatedUtc = DateTime.UtcNow });
 
       await context.SaveChangesAsync();
     }
