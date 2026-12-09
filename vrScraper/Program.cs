@@ -115,6 +115,7 @@ namespace vrScraper
       builder.Services.AddSingleton<IStreamSourceCache, StreamSourceCache>();
       builder.Services.AddSingleton<IDuplicateService, DuplicateService>();
       builder.Services.AddSingleton<IPerformerDirectoryService, PerformerDirectoryService>();
+      builder.Services.AddSingleton<IActressService, ActressService>();
       builder.Services.AddSingleton<IEpornerScraper, EpornerScraper>();
       builder.Services.AddSingleton<IVideoScraper>(sp => sp.GetRequiredService<IEpornerScraper>());
       builder.Services.AddSingleton<IXhamsterVrScraper, XhamsterVrScraper>();
@@ -196,6 +197,8 @@ namespace vrScraper
         //seeding
         DbDefaults.SeedDefaultSettings(context);
         DbDefaults.SeedDefaultTabs(context);
+        // Andere Schreibweisen von Darstellerinnen (zusammengefuehrt/umbenannt) fuer alle Erkennungen
+        vrScraper.Services.StarAliases.Load(context);
 
         // Fix SiteRating values that were stored unnormalized (raw percentage instead of 0-1)
         int fixedRatings = context.Database.ExecuteSqlRaw(

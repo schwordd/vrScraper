@@ -787,6 +787,7 @@ namespace vrScraper.Scrapers
       var starNames = (api.Pornstars ?? [])
         .Select(p => p.Name?.Trim())
         .Where(n => !string.IsNullOrWhiteSpace(n))
+        .Select(n => StarAliases.Resolve(n!))
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
 

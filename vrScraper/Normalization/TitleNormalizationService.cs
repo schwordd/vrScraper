@@ -346,6 +346,8 @@ namespace vrScraper.Normalization
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
       var allStars = detectStars ? await context.Stars.Include(s => s.Videos).ToListAsync(ct) : [];
+      // Andere Schreibweisen erkennen die zugehoerige Darstellerin (Platzhalter mit deren Id, nicht im Context)
+      if (detectStars) allStars.AddRange(vrScraper.Services.StarAliases.DetectionStandIns());
       var allTags = detectTags ? await context.Tags.Include(t => t.Videos).ToListAsync(ct) : [];
 
       int processed = 0;
@@ -417,7 +419,7 @@ namespace vrScraper.Normalization
           ct.ThrowIfCancellationRequested();
 
           var detectedStarList = detectStars
-            ? DetectStars(video.Title, allStars).Where(d => d.Confidence >= 0.7).ToList()
+            ? DetectStars(video.Title, allStars).Where(d => d.Confidence >= 0.7).DistinctBy(d => d.Star.Id).ToList()
             : new List<(DbStar Star, double Confidence)>();
           var detectedTagList = detectTags ? DetectTags(video.Title, allTags) : new List<DbTag>();
 
@@ -494,9 +496,10 @@ namespace vrScraper.Normalization
       video.NormalizedTitle = titleToUse;
 
       var allStars = await context.Stars.ToListAsync(ct);
+      allStars.AddRange(vrScraper.Services.StarAliases.DetectionStandIns());
       var allTags = await context.Tags.ToListAsync(ct);
 
-      var detectedStars = DetectStars(titleToUse, allStars).Where(d => d.Confidence >= 0.7).ToList();
+      var detectedStars = DetectStars(titleToUse, allStars).Where(d => d.Confidence >= 0.7).DistinctBy(d => d.Star.Id).ToList();
       var detectedTags = DetectTags(titleToUse, allTags);
 
       foreach (var (star, _) in detectedStars)
@@ -520,7 +523,7 @@ namespace vrScraper.Normalization
     {
       int stars = 0, tags = 0;
       var detectedStarList = detectStars
-        ? DetectStars(normalizedTitle, allStars).Where(d => d.Confidence >= 0.7).ToList()
+        ? DetectStars(normalizedTitle, allStars).Where(d => d.Confidence >= 0.7).DistinctBy(d => d.Star.Id).ToList()
         : new List<(DbStar Star, double Confidence)>();
       var detectedTagList = detectTags ? DetectTags(normalizedTitle, allTags) : new List<DbTag>();
 

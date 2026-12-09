@@ -872,7 +872,8 @@ namespace vrScraper.Scrapers
 
       // Re-add stars from source (use navigation property to avoid extra saves for new stars)
       var linkedStars = new HashSet<DbStar>(ReferenceEqualityComparer.Instance);
-      foreach (var starParsed in Stars.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
+      // Andere Schreibweisen (Aliase) auf die bekannte Darstellerin abbilden
+      foreach (var starParsed in Stars.Where(s => !string.IsNullOrWhiteSpace(s)).Select(StarAliases.Resolve).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
       {
         var star = await context.Stars.Where(s => s.Name == starParsed).FirstOrDefaultAsync(cancellationToken);
         if (star == null)

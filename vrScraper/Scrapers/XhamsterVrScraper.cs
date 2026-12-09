@@ -544,6 +544,7 @@ namespace vrScraper.Scrapers
         {
           var starName = sName.Trim();
           if (string.IsNullOrEmpty(starName)) continue;
+          starName = vrScraper.Services.StarAliases.Resolve(starName);
 
           // Skip channel/studio names (they appear in xprf too)
           if (starName.Contains("Studio") || starName.Contains("Taboo") || starName.Contains("VR "))

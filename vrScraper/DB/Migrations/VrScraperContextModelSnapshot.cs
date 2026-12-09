@@ -15,7 +15,7 @@ namespace vrScraper.DB.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.5");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
             modelBuilder.Entity("vrScraper.DB.Models.DbDailySnapshot", b =>
                 {
@@ -204,6 +204,29 @@ namespace vrScraper.DB.Migrations
                         .IsUnique();
 
                     b.ToTable("Stars");
+                });
+
+            modelBuilder.Entity("vrScraper.DB.Models.DbStarAlias", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("StarId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.HasIndex("StarId");
+
+                    b.ToTable("StarAliases");
                 });
 
             modelBuilder.Entity("vrScraper.DB.Models.DbTag", b =>
@@ -500,6 +523,15 @@ namespace vrScraper.DB.Migrations
                     b.HasOne("vrScraper.DB.Models.DbVideoItem", null)
                         .WithMany()
                         .HasForeignKey("VideoIdB")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("vrScraper.DB.Models.DbStarAlias", b =>
+                {
+                    b.HasOne("vrScraper.DB.Models.DbStar", null)
+                        .WithMany()
+                        .HasForeignKey("StarId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

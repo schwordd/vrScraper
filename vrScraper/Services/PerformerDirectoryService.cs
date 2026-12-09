@@ -267,6 +267,32 @@ namespace vrScraper.Services
       var createdStars = new List<DbStar>();
       var ignored = LoadIgnored();
 
+      // Andere Schreibweisen (Aliase) gehoeren zu einer bestehenden Darstellerin: Treffer dort verknuepfen
+      var aliasLinks = 0;
+      foreach (var alias in StarAliases.AliasNames.ToList())
+      {
+        ct.ThrowIfCancellationRequested();
+        if (StarAliases.StarIdFor(alias) is not long targetId) continue;
+        var aliasWords = NameWords(alias);
+        if (aliasWords == null) continue;
+        var aliasHits = FindName(index, aliasWords);
+        if (aliasHits.Count == 0) continue;
+        var hitIds = aliasHits.Select(i => index.Videos[i].Id).ToList();
+        var already = (await context.VideoStars.AsNoTracking().Where(vs => vs.StarId == targetId && hitIds.Contains(vs.VideoId))
+          .Select(vs => vs.VideoId).ToListAsync(ct)).ToHashSet();
+        foreach (var id in hitIds.Where(id => !already.Contains(id)))
+        {
+          context.VideoStars.Add(new DbVideoStar { VideoId = id, StarId = targetId, IsAutoDetected = true });
+          affected.Add(id);
+          aliasLinks++;
+        }
+      }
+      if (aliasLinks > 0)
+      {
+        await context.SaveChangesAsync(ct);
+        linked += aliasLinks;
+      }
+
       foreach (var name in performers.Distinct(StringComparer.OrdinalIgnoreCase))
       {
         ct.ThrowIfCancellationRequested();
@@ -275,6 +301,7 @@ namespace vrScraper.Services
           _status = $"Matching directory names: {checkedNames:N0}/{performers.Count:N0} - {created} new actresses, {linked} links";
 
         if (starNames.Contains(name)) continue; // bereits bekannt -> erkennt das normale Enrichment
+        if (StarAliases.StarIdFor(name) != null) continue; // Alias einer bekannten Darstellerin - oben verknuepft
         if (ignored.Contains(name)) continue;   // bei der Pruefung als falsch entfernt
         var words = NameWords(name);
         if (words == null) continue;
@@ -334,6 +361,7 @@ namespace vrScraper.Services
         .ToHashSet()!;
       var directory = femaleNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
       var stars = (await context.Stars.AsNoTracking().Select(s => s.Name).ToListAsync()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+      stars.UnionWith(StarAliases.AliasNames); // bekannte andere Schreibweisen nicht erneut vorschlagen
       var ignored = LoadIgnored();
 
       var found = new Dictionary<string, (HashSet<long> Videos, List<string> Samples)>();
@@ -364,7 +392,7 @@ namespace vrScraper.Services
 
     public async Task<int> AcceptSuggestion(string name)
     {
-      name = ToTitle(name.Trim());
+      name = StarAliases.Resolve(ToTitle(name.Trim()));
       var words = name.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
       var index = await BuildIndex();
       var hits = FindName(index, words);

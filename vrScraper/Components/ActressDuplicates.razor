@@ -1,0 +1,266 @@
+@using System.Globalization
+@using vrScraper.Services
+@using vrScraper.Services.Interfaces
+@inject IActressService ActressService
+@inject IJSRuntime JS
+@implements IDisposable
+
+<div class="ad2">
+    <section class="ad2-panel">
+        <div class="ad2-row">
+            <div>
+                <div class="ad2-title"><i class="icon-users"></i> Same actress, different spelling?</div>
+                <p class="ad2-hint">
+                    Pairs of actresses with (nearly) the same name. Merging moves all videos to the name you keep; the other spelling
+                    becomes an alias, so scrapes and title detection map it to the same actress from now on. Watchlist and tab filters follow.
+                </p>
+            </div>
+            <button class="btn btn-sm btn-primary" @onclick="Load" disabled="@_busy">
+                <i class="icon-search"></i> @(_pairs == null ? "Find duplicates" : "Search again")
+            </button>
+        </div>
+
+        @if (_pairs != null && _pairs.Count > 0 && !_busy)
+        {
+            <div class="ad2-row ad2-filter-row">
+                <div class="ad2-seg">
+                    <button class="@(_filter == Filter.All ? "active" : "")" @onclick="() => SetFilter(Filter.All)">All (@_pairs.Count)</button>
+                    <button class="@(_filter == Filter.Sure ? "active" : "")" @onclick="() => SetFilter(Filter.Sure)"
+                            title="Only spelling/case/accents differ, or both names appear on at least 2 of the same videos">Sure (@SureCount)</button>
+                    <button class="@(_filter == Filter.Unsure ? "active" : "")" @onclick="() => SetFilter(Filter.Unsure)"
+                            title="Only similar names - often really the same, sometimes two different people (Lila Love / Lily Love). Check the pictures.">Unsure (@(_pairs.Count - SureCount))</button>
+                </div>
+                @if (SureCount > 0)
+                {
+                    <button class="btn btn-sm btn-primary" @onclick="MergeAllSure" title="Merges every sure pair, keeping the name shown on the left">
+                        <i class="icon-merge"></i> Merge all sure (@SureCount)
+                    </button>
+                }
+            </div>
+        }
+    </section>
+
+    @if (_busy)
+    {
+        <div class="ad2-loading">
+            <div class="ad2-spinner"></div><span>@_busyText</span>
+            @if (_bulkCts != null)
+            {
+                <button class="btn btn-sm btn-outline-secondary" @onclick="() => _bulkCts.Cancel()"><i class="icon-square"></i> Stop</button>
+            }
+        </div>
+    }
+    else if (_pairs != null && _pairs.Count == 0)
+    {
+        <div class="ad2-empty"><i class="icon-circle-check"></i><span>No duplicate actress names found.</span></div>
+    }
+    else if (_pairs != null)
+    {
+        var visible = Filtered.ToList();
+        @foreach (var pair in visible.Take(_shown))
+        {
+            var keepLeft = !_swapped.Contains(pair);
+            var keep = keepLeft ? pair.A : pair.B;
+            var other = keepLeft ? pair.B : pair.A;
+            <section class="ad2-pair" @key="pair">
+                <div class="ad2-pair-head">
+                    <span class="@(pair.IsConfident ? "ad2-sure" : "ad2-unsure")">@(pair.IsConfident ? "sure" : "unsure")</span>
+                    <span class="ad2-pair-meta">
+                        @(pair.SharedVideos > 0 ? $"{pair.SharedVideos} shared video{(pair.SharedVideos == 1 ? "" : "s")}" : "no shared videos")
+                    </span>
+                    <div class="ad2-pair-actions">
+                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => Ignore(pair)" title="Two different people - never suggest this pair again">
+                            <i class="icon-x"></i> Not the same
+                        </button>
+                        <button class="btn btn-sm btn-primary" @onclick="() => Merge(pair)" title="Keep the highlighted name, the other becomes an alias">
+                            <i class="icon-merge"></i> Merge as “@keep.Name”
+                        </button>
+                    </div>
+                </div>
+                <div class="ad2-pair-body">
+                    @foreach (var actress in new[] { pair.A, pair.B })
+                    {
+                        var isKeep = actress.Id == keep.Id;
+                        <div class="ad2-actress @(isKeep ? "keep" : "")">
+                            <div class="ad2-actress-head">
+                                <span class="ad2-name">@actress.Name</span>
+                                @if (isKeep)
+                                {
+                                    <span class="ad2-keep-badge">Keep</span>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-sm btn-outline-success ad2-keep-btn" @onclick="() => Swap(pair)" title="Keep this name instead">
+                                        <i class="icon-check"></i> Keep this name
+                                    </button>
+                                }
+                            </div>
+                            <div class="ad2-sub">
+                                @actress.VideoCount video@(actress.VideoCount == 1 ? "" : "s")
+                                @if (actress.InDirectory) { <span class="ad2-dir" title="Listed in the site's performer directory">directory</span> }
+                                @foreach (var alias in actress.Aliases) { <span class="ad2-alias" title="Already merged spelling">@alias</span> }
+                            </div>
+                            <div class="ad2-thumbs">
+                                @foreach (var v in actress.Videos)
+                                {
+                                    <div class="ad2-thumb" title="@v.Title">
+                                        <img src="@v.Thumbnail" alt="" loading="lazy" />
+                                    </div>
+                                }
+                                @for (var i = actress.Videos.Count; i < 4; i++)
+                                {
+                                    <div class="ad2-thumb empty"></div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+                @if (pair.Shared.Count > 0)
+                {
+                    <div class="ad2-shared">
+                        <span class="ad2-shared-label">Both names on:</span>
+                        @foreach (var v in pair.Shared)
+                        {
+                            <img src="@v.Thumbnail" alt="" title="@v.Title" loading="lazy" />
+                        }
+                    </div>
+                }
+            </section>
+        }
+        @if (visible.Count > _shown)
+        {
+            <div class="ad2-more">
+                <button class="btn btn-sm btn-outline-secondary" @onclick="() => _shown += PageSize">Show more (@(visible.Count - _shown) left)</button>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private enum Filter { All, Sure, Unsure }
+    private const int PageSize = 30;
+
+    private List<ActressDuplicate>? _pairs;
+    private readonly HashSet<ActressDuplicate> _swapped = new();
+    private Filter _filter = Filter.All;
+    private int _shown = PageSize;
+    private bool _busy;
+    private string _busyText = string.Empty;
+    private CancellationTokenSource? _bulkCts;
+
+    private int SureCount => _pairs?.Count(p => p.IsConfident) ?? 0;
+
+    private IEnumerable<ActressDuplicate> Filtered => _filter switch
+    {
+        Filter.Sure => _pairs!.Where(p => p.IsConfident),
+        Filter.Unsure => _pairs!.Where(p => !p.IsConfident),
+        _ => _pairs!
+    };
+
+    private void SetFilter(Filter f)
+    {
+        _filter = f;
+        _shown = PageSize;
+    }
+
+    private void Swap(ActressDuplicate pair)
+    {
+        if (!_swapped.Remove(pair)) _swapped.Add(pair);
+    }
+
+    private (long Keep, long Merge) KeepAndMerge(ActressDuplicate pair) =>
+        _swapped.Contains(pair) ? (pair.B.Id, pair.A.Id) : (pair.A.Id, pair.B.Id);
+
+    private async Task Load()
+    {
+        _busy = true;
+        _busyText = "Comparing actress names…";
+        StateHasChanged();
+        try
+        {
+            _swapped.Clear();
+            _shown = PageSize;
+            _pairs = await ActressService.GetDuplicateSuggestions();
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("alert", $"Failed: {ex.Message}");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Merge(ActressDuplicate pair)
+    {
+        var (keep, merge) = KeepAndMerge(pair);
+        var index = _pairs!.IndexOf(pair);
+        _pairs.Remove(pair);
+        StateHasChanged();
+        try
+        {
+            await ActressService.Merge(keep, merge);
+            // Paare mit der zusammengefuehrten Darstellerin sind ueberholt
+            _pairs.RemoveAll(p => p.A.Id == merge || p.B.Id == merge);
+        }
+        catch (Exception ex)
+        {
+            _pairs.Insert(Math.Min(index, _pairs.Count), pair);
+            await JS.InvokeVoidAsync("alert", $"Merge failed: {ex.Message}");
+        }
+    }
+
+    private async Task Ignore(ActressDuplicate pair)
+    {
+        try
+        {
+            await ActressService.IgnorePair(pair.A.Id, pair.B.Id);
+            _pairs!.Remove(pair);
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("alert", $"Failed: {ex.Message}");
+        }
+    }
+
+    private async Task MergeAllSure()
+    {
+        var sure = _pairs!.Where(p => p.IsConfident).ToList();
+        if (!await JS.InvokeAsync<bool>("confirm",
+                $"Merge all {sure.Count} sure pairs?\n\nEach pair keeps the highlighted name; the other spelling becomes an alias. Videos, tab filters and future detections follow."))
+            return;
+
+        var batch = sure.Select(KeepAndMerge).ToList();
+        _bulkCts = new CancellationTokenSource();
+        _busy = true;
+        _busyText = $"Merging 0 of {sure.Count}…";
+        StateHasChanged();
+        try
+        {
+            var progress = new Progress<int>(n =>
+            {
+                _busyText = $"Merging {n} of {sure.Count}…";
+                InvokeAsync(StateHasChanged);
+            });
+            await ActressService.MergeAll(batch, progress, _bulkCts.Token);
+            _busyText = "Searching again…";
+            await InvokeAsync(StateHasChanged);
+            _swapped.Clear();
+            _pairs = await ActressService.GetDuplicateSuggestions();
+            _shown = PageSize;
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("alert", $"Failed: {ex.Message}");
+        }
+        finally
+        {
+            _bulkCts.Dispose();
+            _bulkCts = null;
+            _busy = false;
+        }
+    }
+
+    public void Dispose() => _bulkCts?.Cancel();
+}

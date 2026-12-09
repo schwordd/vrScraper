@@ -1,0 +1,120 @@
+@using vrScraper.Services
+@using vrScraper.Services.Interfaces
+@inject IActressService ActressService
+@inject IJSRuntime JS
+
+<section class="al-panel">
+    <div class="al-row">
+        <div>
+            <div class="al-title"><i class="icon-contact"></i> All actresses</div>
+            <p class="al-hint">
+                Rename to fix a spelling (the old one stays as an alias). Renaming to a name that already exists merges both.
+                Remove deletes a wrong name with all its links - it is never detected again.
+            </p>
+        </div>
+        <input class="form-control form-control-sm al-search" placeholder="Search name or alias…" value="@_search"
+               @onchange="OnSearch" />
+    </div>
+</section>
+
+@if (_items == null)
+{
+    <div class="al-loading">Loading…</div>
+}
+else if (_items.Count == 0)
+{
+    <div class="al-loading">No actress found.</div>
+}
+else
+{
+    <div class="al-grid">
+        @foreach (var a in _items)
+        {
+            <div class="al-card" @key="a.Id">
+                <div class="al-thumb">
+                    @if (a.Videos.Count > 0)
+                    {
+                        <img src="@a.Videos[0].Thumbnail" alt="" title="@a.Videos[0].Title" loading="lazy" />
+                    }
+                    <span class="al-count">@a.VideoCount</span>
+                </div>
+                <div class="al-body">
+                    <input class="al-name" value="@a.Name" title="Edit and press Enter / leave the field to rename"
+                           @onchange="e => RenameAsync(a, e.Value?.ToString())" />
+                    <div class="al-sub">
+                        @if (a.InDirectory) { <span class="al-chip">directory</span> }
+                        @foreach (var alias in a.Aliases) { <span class="al-chip alias" title="Other spelling">@alias</span> }
+                    </div>
+                    <div class="al-actions">
+                        <a class="btn btn-sm btn-outline-secondary" href="@($"videos?actresses={Uri.EscapeDataString(a.Name)}")" title="Show her videos">
+                            <i class="icon-film"></i>
+                        </a>
+                        <button class="btn btn-sm btn-outline-danger" @onclick="() => RemoveAsync(a)" title="Wrong name: remove with all links, never detect again">
+                            <i class="icon-trash-2"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+    @if (_items.Count >= _limit)
+    {
+        <div class="al-more">
+            <button class="btn btn-sm btn-outline-secondary" @onclick="More">Show more</button>
+        </div>
+    }
+}
+
+@code {
+    private const int PageSize = 60;
+    private List<ActressInfo>? _items;
+    private string _search = string.Empty;
+    private int _limit = PageSize;
+
+    protected override Task OnInitializedAsync() => Load();
+
+    private async Task Load() => _items = await ActressService.GetActresses(_search, _limit);
+
+    private async Task OnSearch(ChangeEventArgs e)
+    {
+        _search = e.Value?.ToString() ?? string.Empty;
+        _limit = PageSize;
+        await Load();
+    }
+
+    private async Task More()
+    {
+        _limit += PageSize;
+        await Load();
+    }
+
+    private async Task RenameAsync(ActressInfo a, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Trim() == a.Name) return;
+        try
+        {
+            await ActressService.Rename(a.Id, name.Trim());
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("alert", $"Rename failed: {ex.Message}");
+        }
+    }
+
+    private async Task RemoveAsync(ActressInfo a)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm",
+                $"Remove \"{a.Name}\" from {a.VideoCount} video(s)?\n\nThe name (and its aliases) will never be detected or suggested again. Tab filters drop it."))
+            return;
+        try
+        {
+            await ActressService.Remove(a.Id);
+            _items?.Remove(a);
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("alert", $"Remove failed: {ex.Message}");
+        }
+    }
+}

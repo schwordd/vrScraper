@@ -2,4 +2,32 @@
 
 <vrScraper.Components.LibraryTabs />
 
-<vrScraper.Components.ActressDetection />
+<div class="la-switch">
+    <button class="@(_view == View.Detection ? "active" : "")" @onclick="() => _view = View.Detection">
+        <i class="icon-scan"></i> Detection
+    </button>
+    <button class="@(_view == View.Duplicates ? "active" : "")" @onclick="() => _view = View.Duplicates">
+        <i class="icon-users"></i> Duplicates &amp; aliases
+    </button>
+    <button class="@(_view == View.All ? "active" : "")" @onclick="() => _view = View.All">
+        <i class="icon-contact"></i> All actresses
+    </button>
+</div>
+
+@switch (_view)
+{
+    case View.Detection:
+        <vrScraper.Components.ActressDetection />
+        break;
+    case View.Duplicates:
+        <vrScraper.Components.ActressDuplicates />
+        break;
+    default:
+        <vrScraper.Components.ActressList />
+        break;
+}
+
+@code {
+    private enum View { Detection, Duplicates, All }
+    private View _view = View.Detection;
+}

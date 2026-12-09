@@ -19,6 +19,7 @@ namespace vrScraper.DB
     public DbSet<DbVideoFrameHash> VideoFrameHashes { get; set; }
     public DbSet<DbDuplicateIgnore> DuplicateIgnores { get; set; }
     public DbSet<DbKnownPerformer> KnownPerformers { get; set; }
+    public DbSet<DbStarAlias> StarAliases { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -46,6 +47,12 @@ namespace vrScraper.DB
       {
         entity.HasIndex(e => new { e.Site, e.SitePerformerId }).IsUnique();
         entity.HasIndex(e => e.Name);
+      });
+
+      modelBuilder.Entity<DbStarAlias>(entity =>
+      {
+        entity.HasIndex(e => e.Name).IsUnique();
+        entity.HasOne<DbStar>().WithMany().HasForeignKey(e => e.StarId).OnDelete(DeleteBehavior.Cascade);
       });
 
       modelBuilder.Entity<DbDuplicateIgnore>(entity =>
