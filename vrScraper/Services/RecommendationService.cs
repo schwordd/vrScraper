@@ -160,15 +160,18 @@ namespace vrScraper.Services
     public List<ScoredVideo> GetRecommendedVideos(List<DbVideoItem> allItems, int limit = 500)
     {
       var (tagAffinity, starAffinity) = GetAffinities(allItems);
+      // Bewertung wie ueberall: nach Stimmen gewichtet (100 % mit 3 Stimmen ist kein Top-Video)
+      var ratingMean = RatingScore.Mean(allItems);
 
       if (tagAffinity.Count == 0 && starAffinity.Count == 0)
       {
         _logger.LogDebug("No signal videos found, returning top-rated unwatched videos as fallback");
         return allItems
           .Where(v => !v.Disliked && v.PlayCount == 0)
-          .OrderByDescending(v => v.SiteRating ?? 0)
+          .Select(v => (Video: v, Score: RatingScore.Weighted(v, ratingMean)))
+          .OrderByDescending(x => x.Score)
           .Take(limit)
-          .Select(v => new ScoredVideo(v, v.SiteRating ?? 0, "top-rated"))
+          .Select(x => new ScoredVideo(x.Video, x.Score, "top-rated"))
           .ToList();
       }
 
@@ -233,9 +236,8 @@ namespace vrScraper.Services
 
         double combinedScore = tagScore * 0.6 + starScore * 0.4;
 
-        // Quality boost
-        double siteRating = video.SiteRating ?? 0.5;
-        combinedScore *= (0.8 + 0.2 * siteRating);
+        // Quality boost (weighted rating, unrated = average)
+        combinedScore *= (0.8 + 0.2 * RatingScore.Weighted(video, ratingMean));
 
         // Duration-preference matching
         combinedScore *= ComputeDurationPreference(video, preferredDurationMin, durationStdDev);
@@ -277,9 +279,11 @@ namespace vrScraper.Services
         return new List<ScoredVideo>();
       }
 
+      // Nur freigegebene Tags - die vielen ungeprueften Soft-Tags waeren Rauschen
       var sourceTags = new HashSet<string>(
-        (sourceVideo.Tags ?? new List<DbTag>()).Select(t => t.Name),
+        (sourceVideo.Tags ?? new List<DbTag>()).Where(t => t.ApprovalStatus == DB.Models.TagApprovalStatus.Approved).Select(t => t.Name),
         StringComparer.OrdinalIgnoreCase);
+      var ratingMean = RatingScore.Mean(allItems);
 
       var sourceStars = new HashSet<string>(
         (sourceVideo.Stars ?? new List<DbStar>()).Select(s => s.Name),
@@ -293,7 +297,7 @@ namespace vrScraper.Services
           continue;
 
         var videoTags = new HashSet<string>(
-          (video.Tags ?? new List<DbTag>()).Select(t => t.Name),
+          (video.Tags ?? new List<DbTag>()).Where(t => t.ApprovalStatus == DB.Models.TagApprovalStatus.Approved).Select(t => t.Name),
           StringComparer.OrdinalIgnoreCase);
 
         var videoStars = new HashSet<string>(
@@ -334,8 +338,8 @@ namespace vrScraper.Services
         double qualitySim = string.Equals(sourceVideo.Quality, video.Quality, StringComparison.OrdinalIgnoreCase) ? 1.0 : 0.5;
 
         // 5. Rating similarity (weight: 0.10)
-        double srcRating = sourceVideo.LocalRating ?? sourceVideo.SiteRating ?? 0.5;
-        double cndRating = video.LocalRating ?? video.SiteRating ?? 0.5;
+        double srcRating = sourceVideo.LocalRating ?? RatingScore.Weighted(sourceVideo, ratingMean);
+        double cndRating = video.LocalRating ?? RatingScore.Weighted(video, ratingMean);
         double ratingSim = 1.0 - Math.Abs(srcRating - cndRating);
 
         double similarity = tagJaccard * 0.40 + starJaccard * 0.25 + durationSim * 0.15 + qualitySim * 0.10 + ratingSim * 0.10;
