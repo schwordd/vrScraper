@@ -28,6 +28,9 @@ namespace vrScraper.Services.Interfaces
     /// <summary>Merges the duplicates into the kept video (hidden, personal data moves, playback fallback).</summary>
     Task MergeGroup(long keepId, IReadOnlyList<long> duplicateIds, string? preferredTitle = null);
 
+    /// <summary>Merges many groups in one go (automatic title), refreshing caches only once at the end. Returns the number merged.</summary>
+    Task<int> MergeGroups(IReadOnlyList<(long KeepId, List<long> DuplicateIds)> groups, IProgress<int>? progress = null, CancellationToken ct = default);
+
     /// <summary>Sets (or with null clears) the manually chosen title of a merged group.</summary>
     Task SetPreferredTitle(long keptId, string? title);
 

@@ -95,11 +95,39 @@
                 }
             </div>
             <p class="dup-hint">The suggested video to keep is ranked by fps, bitrate, duration and views. "Check quality" loads fps/bitrate from the site (a few rate-limited requests).</p>
+            @if (_groups != null && _groups.Count > 0 && !_busy)
+            {
+                <div class="dup-panel-row dup-filter-row">
+                    <div class="dup-search">
+                        <span class="dup-label">Show</span>
+                        <div class="dup-seg">
+                            <button class="@(_filter == Filter.All ? "active" : "")" @onclick="() => SetFilter(Filter.All)">All (@_groups.Count.ToString("N0", CultureInfo.InvariantCulture))</button>
+                            <button class="@(_filter == Filter.Sure ? "active" : "")" @onclick="() => SetFilter(Filter.Sure)"
+                                    title="All 3 frames match, duration within 5 s, no black frame">Sure (@SureCount.ToString("N0", CultureInfo.InvariantCulture))</button>
+                            <button class="@(_filter == Filter.Unsure ? "active" : "")" @onclick="() => SetFilter(Filter.Unsure)"
+                                    title="Only some frames match or the duration differs - often the same studio set with a different performer. Check these yourself.">Unsure (@((_groups.Count - SureCount).ToString("N0", CultureInfo.InvariantCulture)))</button>
+                        </div>
+                    </div>
+                    @if (SureCount > 0)
+                    {
+                        <button class="btn btn-sm btn-primary" @onclick="MergeAllSure"
+                                title="Merges every sure group with the suggested video to keep and the automatic title. Can be undone per copy under Merged.">
+                            <i class="icon-merge"></i> Merge all sure (@SureCount.ToString("N0", CultureInfo.InvariantCulture))
+                        </button>
+                    }
+                </div>
+            }
         </section>
 
         @if (_busy)
         {
-            <div class="dup-loading"><div class="dup-spinner"></div><span>@_busyText</span></div>
+            <div class="dup-loading">
+                <div class="dup-spinner"></div><span>@_busyText</span>
+                @if (_bulkCts != null)
+                {
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => _bulkCts.Cancel()"><i class="icon-square"></i> Stop</button>
+                }
+            </div>
         }
         else if (_groups != null && _groups.Count == 0)
         {
@@ -107,12 +135,15 @@
         }
         else if (_groups != null)
         {
-            @foreach (var group in _groups)
+            var visible = FilteredGroups.ToList();
+            @foreach (var group in visible.Take(_shown))
             {
                 var keepId = KeepIdOf(group);
                 <section class="dup-group" @key="group">
                     <div class="dup-group-head">
                         <span class="dup-group-title">
+                            <span class="@(group.IsConfident ? "dup-sure-badge" : "dup-unsure-badge")"
+                                  title="@(group.IsConfident ? "All 3 frames match, duration within 5 s" : "Only partly matching - check performer and scene")">@(group.IsConfident ? "sure" : "unsure")</span>
                             @if (group.ExtendsMergedGroup)
                             {
                                 <span class="dup-extends-badge" title="One of these videos already is a merged group - merging adds the others to it">adds to merged group</span>
@@ -259,6 +290,14 @@
                     </div>
                 </section>
             }
+            @if (visible.Count > _shown)
+            {
+                <div class="dup-more">
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => _shown += PageSize">
+                        Show more (@((visible.Count - _shown).ToString("N0", CultureInfo.InvariantCulture)) left)
+                    </button>
+                </div>
+            }
         }
     }
     else
@@ -355,6 +394,64 @@
 
 @code {
     private enum View { Suggestions, Merged }
+    private enum Filter { All, Sure, Unsure }
+
+    private const int PageSize = 50;
+    private Filter _filter = Filter.All;
+    private int _shown = PageSize;
+    private CancellationTokenSource? _bulkCts;
+
+    private int SureCount => _groups?.Count(g => g.IsConfident) ?? 0;
+
+    private IEnumerable<DuplicateGroup> FilteredGroups => _filter switch
+    {
+        Filter.Sure => _groups!.Where(g => g.IsConfident),
+        Filter.Unsure => _groups!.Where(g => !g.IsConfident),
+        _ => _groups!
+    };
+
+    private void SetFilter(Filter filter)
+    {
+        _filter = filter;
+        _shown = PageSize;
+    }
+
+    private async Task MergeAllSure()
+    {
+        var sure = _groups?.Where(g => g.IsConfident).ToList() ?? [];
+        if (sure.Count == 0) return;
+        if (!await JS.InvokeAsync<bool>("confirm",
+                $"Merge all {sure.Count:N0} sure groups?\n\nEach group keeps the suggested video (or the one you picked) with the automatic title (or the one you picked). Copies are hidden, your data moves to the kept video. Every copy can be unmerged again under Merged."))
+            return;
+
+        var batch = sure.Select(g => (KeepId: KeepIdOf(g), DuplicateIds: g.Videos.Where(v => v.Id != KeepIdOf(g)).Select(v => v.Id).ToList())).ToList();
+        var titles = sure.Where(g => _titleChoice.ContainsKey(g)).Select(g => (KeepIdOf(g), _titleChoice[g])).ToList();
+
+        _bulkCts = new CancellationTokenSource();
+        var merged = 0;
+        await RunBusy($"Merging 0 of {sure.Count:N0} groups…", async () =>
+        {
+            var progress = new Progress<int>(n =>
+            {
+                _busyText = $"Merging {n:N0} of {sure.Count:N0} groups…";
+                InvokeAsync(StateHasChanged);
+            });
+            merged = await DuplicateService.MergeGroups(batch, progress, _bulkCts.Token);
+            var mergedKeepIds = batch.Take(merged).Select(b => b.KeepId).ToHashSet();
+            foreach (var (keepId, title) in titles.Where(t => mergedKeepIds.Contains(t.Item1)))
+                await DuplicateService.SetPreferredTitle(keepId, title);
+            _busyText = "Searching remaining suggestions…";
+            await InvokeAsync(StateHasChanged);
+            _keepChoice.Clear();
+            _titleChoice.Clear();
+            _groups = await DuplicateService.FindDuplicates(_maxDistance);
+            _merged = null;
+            await RefreshMergedCounts();
+        });
+        _bulkCts.Dispose();
+        _bulkCts = null;
+        _shown = PageSize;
+    }
 
     private static readonly (string Label, int Value)[] _levels = [("Strict", 6), ("Normal", 10), ("Loose", 14)];
     private static readonly int[] DuplicateService_Frames = vrScraper.Services.DuplicateService.Frames;
@@ -450,6 +547,7 @@
     {
         _keepChoice.Clear();
         _titleChoice.Clear();
+        _shown = PageSize;
         _groups = await DuplicateService.FindDuplicates(_maxDistance);
     });
 
@@ -562,5 +660,9 @@
     private static string FormatDuration(TimeSpan d) =>
         d.TotalHours >= 1 ? d.ToString(@"h\:mm\:ss") : d.ToString(@"m\:ss");
 
-    public void Dispose() => _timer?.Dispose();
+    public void Dispose()
+    {
+        _timer?.Dispose();
+        _bulkCts?.Cancel();
+    }
 }

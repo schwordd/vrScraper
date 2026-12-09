@@ -523,3 +523,35 @@
     background: var(--color-primary, #d97706);
     color: #fff;
 }
+
+.dup-sure-badge,
+.dup-unsure-badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 7px;
+    margin-right: 6px;
+    border-radius: 999px;
+}
+
+.dup-sure-badge {
+    background: rgba(22, 163, 74, 0.12);
+    color: var(--color-success, #16a34a);
+}
+
+.dup-unsure-badge {
+    background: rgba(217, 119, 6, 0.14);
+    color: #b45309;
+}
+
+.dup-filter-row {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-border, #e2e8f0);
+}
+
+.dup-more {
+    display: flex;
+    justify-content: center;
+    padding: 16px 0 32px;
+}

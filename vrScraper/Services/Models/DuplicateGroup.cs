@@ -16,6 +16,12 @@ namespace vrScraper.Services.Models
     /// The existing kept video is then the default to keep, so its id stays stable.
     /// </summary>
     public bool ExtendsMergedGroup { get; set; }
+
+    /// <summary>
+    /// All members are linked by "sure" matches: all 3 frames match, duration within 5 s, no black frame.
+    /// Weaker matches are often only the same studio set with a different performer.
+    /// </summary>
+    public bool IsConfident { get; set; }
   }
 
   /// <summary>An already merged group: the kept video and its hidden copies.</summary>

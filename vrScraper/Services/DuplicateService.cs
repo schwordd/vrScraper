@@ -382,7 +382,7 @@ namespace vrScraper.Services
 
       return await Task.Run(() =>
       {
-        var pairs = new ConcurrentBag<(int A, int B, double AvgDistance)>();
+        var pairs = new ConcurrentBag<(int A, int B, double AvgDistance, bool Strong)>();
         Parallel.For(0, byVideo.Length, new ParallelOptions { CancellationToken = ct }, i =>
         {
           var a = byVideo[i];
@@ -419,7 +419,13 @@ namespace vrScraper.Services
             var key = a.Id < b.Id ? (a.Id, b.Id) : (b.Id, a.Id);
             if (ignored.Contains(key)) continue;
 
-            pairs.Add((i, j, (double)distSum / matched));
+            // "Sicher": alle 3 Frames vergleichbar und gleich, kein Schwarzbild, Laufzeit +-5 s.
+            // Schwaechere Treffer sind oft nur dasselbe Studio-Set mit anderer Darstellerin.
+            var strong = compared == Frames.Length && matched == Frames.Length
+              && a.Seconds > 0 && b.Seconds > 0 && Math.Abs(a.Seconds - b.Seconds) <= 5
+              && !a.Hashes.Contains(0) && !b.Hashes.Contains(0);
+
+            pairs.Add((i, j, (double)distSum / matched, strong));
           }
         });
 
@@ -427,13 +433,25 @@ namespace vrScraper.Services
         var parent = Enumerable.Range(0, byVideo.Length).ToArray();
         int Find(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
         var best = new Dictionary<int, double>();
-        foreach (var (a, b, dist) in pairs)
+        foreach (var (a, b, dist, _) in pairs)
         {
           var ra = Find(a);
           var rb = Find(b);
           if (ra != rb) parent[ra] = rb;
         }
-        foreach (var (a, _, dist) in pairs)
+
+        // Zweites Union-Find nur ueber sichere Paare: Gruppe ist sicher, wenn alle Mitglieder darueber verbunden sind
+        var strongParent = Enumerable.Range(0, byVideo.Length).ToArray();
+        int FindStrong(int x) { while (strongParent[x] != x) x = strongParent[x] = strongParent[strongParent[x]]; return x; }
+        foreach (var (a, b, _, strong) in pairs)
+        {
+          if (!strong) continue;
+          var ra = FindStrong(a);
+          var rb = FindStrong(b);
+          if (ra != rb) strongParent[ra] = rb;
+        }
+
+        foreach (var (a, _, dist, _) in pairs)
         {
           var root = Find(a);
           best[root] = best.TryGetValue(root, out var cur) ? Math.Min(cur, dist) : dist;
@@ -447,7 +465,8 @@ namespace vrScraper.Services
           {
             // Erstes Video = Vorschlag zum Behalten (Aufloesung > FPS > Bitrate > Laufzeit > Views)
             Videos = DuplicateMerger.RankForKeep(g.Select(i => videos[byVideo[i].Id])),
-            BestDistance = best[g.Key]
+            BestDistance = best[g.Key],
+            IsConfident = g.Select(FindStrong).Distinct().Count() == 1
           })
           .Select(g =>
           {
@@ -482,6 +501,40 @@ namespace vrScraper.Services
       }
       logger.LogInformation("Merged {Count} duplicate(s) into video {KeepId}: {Ids}", duplicateIds.Count, keepId, string.Join(", ", duplicateIds));
       await RefreshAfterMergeChange(duplicateIds.Append(keepId).ToList());
+    }
+
+    public async Task<int> MergeGroups(IReadOnlyList<(long KeepId, List<long> DuplicateIds)> groups, IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+      var done = 0;
+      var affected = new List<long>();
+      try
+      {
+        foreach (var (keepId, duplicateIds) in groups)
+        {
+          ct.ThrowIfCancellationRequested();
+          using (var scope = serviceProvider.CreateScope())
+          {
+            var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+            await DuplicateMerger.MergeAsync(context, keepId, duplicateIds);
+          }
+          affected.Add(keepId);
+          affected.AddRange(duplicateIds);
+          done++;
+          progress?.Report(done);
+        }
+      }
+      catch (OperationCanceledException)
+      {
+        // Bereits gemergte Gruppen bleiben gemergt - unten trotzdem einmal neu laden
+      }
+      finally
+      {
+        logger.LogInformation("Bulk merge: {Done} of {Total} group(s) merged", done, groups.Count);
+        // Einmal am Ende neu laden statt nach jeder Gruppe (Tabs/Watchlists neu aufbauen ist teuer)
+        if (affected.Count > 0)
+          await RefreshAfterMergeChange(affected);
+      }
+      return done;
     }
 
     public async Task SetPreferredTitle(long keptId, string? title)
