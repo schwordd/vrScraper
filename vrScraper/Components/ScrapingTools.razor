@@ -4,7 +4,7 @@
 
 <div class="d-flex align-items-center gap-2 mb-2">
     <h5 class="mb-0">Scraping</h5>
-    <select class="form-select form-select-sm" style="width: auto;" @bind="_selectedSite">
+    <select class="form-select form-select-sm site-select" @bind="_selectedSite" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)">
         @foreach (var scraper in ScraperRegistry.GetEnabledScrapers())
         {
             <option value="@scraper.SiteName">@scraper.DisplayName</option>
@@ -14,13 +14,13 @@
 
 <div class="scraper-main">
     <button class="btn btn-primary" @onclick="MainScrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-            title="@(SelectedScraper is IEpornerScraper ? "Finds all new VR 4K videos and fully processes them: details, soft tags, actresses, resolution/fps/bitrate, thumbnail fingerprints. Then removes videos that disappeared online and counts duplicate suggestions. Runs the same way every night." : "Scans the listing pages (see Advanced) for new videos.")">
+            title="@(SelectedScraper is IEpornerScraper ? "Finds all new VR 4K videos and fully processes them: details, soft tags, actresses, resolution/fps/bitrate, thumbnail fingerprints. Then removes videos that disappeared online and counts duplicate suggestions. The nightly auto-scrape (Settings → Source Sites) runs the same pipeline." : "Scans the listing pages (see Advanced) for new videos.")">
         <i class="icon-download"></i> Scrape
     </button>
     @if (SelectedScraper is IEpornerScraper)
     {
         <button class="btn btn-outline-secondary" @onclick="PrepareFullRefresh" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                title="Makes the DB complete: compares the whole online catalog, adds missing videos and processes ALL videos again (details, actresses, quality data, fingerprints). Takes very long - you get an estimate first. Can be stopped and continued.">
+                title="Makes the DB complete: compares the whole online catalog, adds missing videos, processes ALL videos again (details, actresses, quality data) and adds missing fingerprints. Takes very long - you get an estimate first. Can be stopped and continued.">
             <i class="icon-refresh-cw"></i> Full refresh…@(_frPausedStep > 0 ? $" (paused at {_frPausedStep}/7)" : "")
         </button>
     }
@@ -62,15 +62,19 @@
         <div class="frw-actions">
             @if (paused)
             {
-                <button class="btn btn-danger" @onclick="() => StartFullRefresh(false)"><i class="icon-play"></i> Continue</button>
-                <button class="btn btn-outline-danger" @onclick="() => StartFullRefresh(true)" title="Discards the progress of the paused run and starts from step 1">Start over</button>
+                <button class="btn btn-danger" @onclick="() => StartFullRefresh(false)" disabled="@Running"><i class="icon-play"></i> Continue</button>
+                <button class="btn btn-outline-danger" @onclick="ConfirmStartOver" disabled="@Running" title="Discards the progress of the paused run and starts from step 1">Start over</button>
             }
             else
             {
-                <button class="btn btn-danger" @onclick="() => StartFullRefresh(true)"><i class="icon-play"></i> Start anyway</button>
+                <button class="btn btn-danger" @onclick="() => StartFullRefresh(true)" disabled="@Running"><i class="icon-play"></i> Start anyway</button>
             }
             <button class="btn btn-outline-secondary" @onclick="() => _fr = null">Cancel</button>
         </div>
+        @if (Running)
+        {
+            <p class="frw-muted">Another operation is running - wait until it has finished or stop it first.</p>
+        }
     </div>
 }
 
@@ -113,12 +117,12 @@
                 Scrape new
             </button>
             <button class="btn btn-sm btn-outline-secondary" @onclick="ApiStatusSync" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                    title="Checks ALL videos via the API (100 per request). Removes a video only if the API reports it removed AND its page returns 404.">
+                    title="Checks ALL videos via the API (100 per request). Removes a video only if the API reports it removed AND its video page is gone too. Videos in a duplicate group or with your likes/plays are kept as 'removed online'.">
                 Sync status
             </button>
             <button class="btn btn-sm btn-outline-secondary" @onclick="ApiRescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
                     title="Refreshes categories, actresses, views, rating, title, duration and fps of ALL videos via the API. Soft tags/resolution/bitrate need the page - use Full refresh.">
-                reScrape all (API)
+                Re-scrape all (API)
             </button>
         </div>
     }
@@ -132,7 +136,7 @@
             {
                 <button class="btn btn-sm btn-outline-secondary" @onclick="Rescrape" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
                         title="Re-reads tags incl. soft tags, actresses, views, rating, title, resolution and bitrate of ALL videos from their video pages (oldest first). Takes a day or more.">
-                    reScrape all (pages)
+                    Re-scrape all (pages)
                 </button>
             }
 
@@ -147,7 +151,7 @@
             @if (SelectedScraper?.SupportsDeleteErrors == true)
             {
                 <button class="btn btn-sm btn-outline-danger" @onclick="DeleteErrorItems" disabled="@(SelectedScraper?.ScrapingInProgress ?? false)"
-                        title="Re-checks every video marked as error live. Removes only videos whose page is gone (404); in duplicate groups they are kept as 'removed online'.">
+                        title="Re-checks every video marked as error live. Removes only videos whose page is gone; videos in a duplicate group or with your likes/plays are kept as 'removed online'.">
                     Delete items with errors
                 </button>
             }
@@ -199,7 +203,7 @@
                         @foreach (var v in recent.Reverse())
                         {
                             <div class="recent-tile" @key="v" title="@v.Title">
-                                <img src="@GetSafeThumbnailUrl(v.Thumbnail)" alt="" loading="eager" @onerror="HandleThumbnailError" />
+                                <img src="@GetSafeThumbnailUrl(v.Thumbnail)" alt="" loading="eager" />
                             </div>
                         }
                     </div>
@@ -234,6 +238,8 @@
     private Timer? timer;
     private string _selectedSite = "";
     private IVideoScraper? SelectedScraper => string.IsNullOrEmpty(_selectedSite) ? null : ScraperRegistry.GetScraperForSite(_selectedSite);
+    private bool Running => SelectedScraper?.ScrapingInProgress ?? false;
+    private bool _wasRunning;
 
     protected override void OnInitialized()
     {
@@ -347,6 +353,14 @@
 
     private TimeSpan EstimateTotal() => EstimateCatalog() + EstimateMissing() + EstimateRefresh() + TimeSpan.FromHours(1);
 
+    [Inject] private IJSRuntime JS { get; set; } = default!;
+
+    private async Task ConfirmStartOver()
+    {
+        if (await JS.InvokeAsync<bool>("confirm", "Discard the paused full refresh and start again from step 1?"))
+            StartFullRefresh(true);
+    }
+
     private void StartFullRefresh(bool startOver)
     {
         if (SelectedScraper is not IEpornerScraper eporner) return;
@@ -407,19 +421,43 @@
 
     private void StopStatusUpdates()
     {
-        timer?.Change(Timeout.Infinite, Timeout.Infinite);
+        // Im Leerlauf langsam weiter pollen - sonst bemerkt die Seite einen spaeter gestarteten Lauf
+        // (naechtlicher Scrape, anderer Tab) erst nach einem Reload
+        timer?.Change(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
     }
 
     private void UpdateScrapingStatus(object? state)
     {
         scrapingStatus = SelectedScraper?.ScrapingStatus ?? "";
+        var running = Running;
 
-        if (!(SelectedScraper?.ScrapingInProgress ?? false))
+        if (running && !_wasRunning)
+            StartStatusUpdates();
+        else if (!running && _wasRunning)
         {
             StopStatusUpdates();
+            _ = RefreshPausedStateAsync();
         }
+        _wasRunning = running;
 
         InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshPausedStateAsync()
+    {
+        try
+        {
+            if (SelectedScraper is IEpornerScraper eporner)
+            {
+                var state = await eporner.GetFullRefreshState();
+                _frPausedStep = state.PausedStartedUtc != null ? state.PausedStep : 0;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch
+        {
+            // Nur Anzeige - naechster Lauf-Wechsel versucht es erneut
+        }
     }
 
     private int GetProgressPercentage()
@@ -483,13 +521,6 @@
             return "/images/thumbnail-not-available.svg";
         }
         return thumbnailUrl;
-    }
-
-    private void HandleThumbnailError(ErrorEventArgs e)
-    {
-        // This will be called if the thumbnail fails to load
-        // We could implement additional error handling here if needed
-        Console.WriteLine($"Thumbnail failed to load: {e}");
     }
 
     public void Dispose()

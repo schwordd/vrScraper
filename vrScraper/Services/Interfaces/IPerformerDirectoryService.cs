@@ -8,6 +8,9 @@ namespace vrScraper.Services.Interfaces
   public interface IPerformerDirectoryService
   {
     bool InProgress { get; }
+
+    /// <summary>The current run is a step of Scrape / Full refresh - stop it on the home page.</summary>
+    bool RunningInPipeline { get; }
     string Status { get; }
 
     /// <summary>Number of performers in the imported directory and when it was last imported.</summary>

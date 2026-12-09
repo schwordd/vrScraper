@@ -68,7 +68,7 @@
                         <th>Min Duration (sec)</th>
                         <th>Auto-Scrape</th>
                         <th>Scrape Time (HH:MM)</th>
-                        <th>Max Pages</th>
+                        <th title="Listing pages scanned by the nightly auto-scrape (listing sites only)">Max Pages</th>
                         <th>Auto-Enrich</th>
                     </tr>
                 </thead>
@@ -112,8 +112,15 @@
                                        value="@autoTime" @onchange="(e) => OnSiteTimeChanged(s, e)" />
                             </td>
                             <td>
-                                <input type="number" class="form-control form-control-sm site-input-sm" min="1" max="500"
-                                       value="@autoMaxPages" @onchange="(e) => OnSiteInputChanged(s, nameof(autoMaxPages), e)" />
+                                @if (s == "eporner.com")
+                                {
+                                    <span class="text-muted" title="Eporner runs the scrape pipeline via the API - it finds all new videos, no page limit">all new</span>
+                                }
+                                else
+                                {
+                                    <input type="number" class="form-control form-control-sm site-input-sm" min="1" max="500"
+                                           value="@autoMaxPages" @onchange="(e) => OnSiteInputChanged(s, nameof(autoMaxPages), e)" />
+                                }
                             </td>
                             <td>
                                 <div class="form-check form-switch mb-0">

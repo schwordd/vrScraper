@@ -12,11 +12,15 @@
 
     <div class="ad-row">
         <div class="ad-info">
-            <strong>@_count.ToString("N0", CultureInfo.InvariantCulture)</strong> performers in directory
+            <strong>@_count.ToString("N0", CultureInfo.InvariantCulture)</strong> actresses in the performer directory
             <span class="ad-muted">@(_lastImport.HasValue ? $"· last import {_lastImport.Value.ToLocalTime():dd.MM.yy HH:mm}" : "· never imported")</span>
         </div>
         <div class="ad-actions">
-            @if (DirectoryService.InProgress)
+            @if (DirectoryService.RunningInPipeline)
+            {
+                <span class="ad-muted">running as part of Scrape - use Stop on the home page</span>
+            }
+            else if (DirectoryService.InProgress)
             {
                 <button class="btn btn-sm btn-outline-secondary" @onclick="() => DirectoryService.Stop()"><i class="icon-square"></i> Stop</button>
             }

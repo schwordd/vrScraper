@@ -7,6 +7,9 @@ namespace vrScraper.Services.Interfaces
     bool HashingInProgress { get; }
     string HashingStatus { get; }
 
+    /// <summary>Hashing runs as a step of Scrape / Full refresh - stop it there, not on the Duplicates page.</summary>
+    bool HashingByPipeline { get; }
+
     /// <summary>Starts hashing all videos whose thumbnail frames are not hashed yet (background, resumable).</summary>
     void StartHashing();
     void StopHashing();

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **Upgrade note:** back up `vrscraper.db` first; migrations run automatically. Run **Full refresh…** once afterwards to fill upload date, vote count, fps and thumbnail fingerprints for existing videos (several hours, resumable).
+- The nightly job now runs the scrape pipeline (API) instead of the 6-page listing scrape; the single steps moved to "Advanced" on the home page.
 
 ## v1.2.16 (2026-07-13)
 - Add watchlist exclude filters, hover video preview with camera pan, mark-as-seen button on cards and auto-refiltering grid

@@ -2,6 +2,15 @@
 
 VR video metadata scraper with web UI and VR headset integration (DeoVR, HereSphere).
 
+## Features
+- **Scrape pipeline** - one button (and the nightly job) finds new videos via the Eporner API, loads their details, detects actresses, fingerprints thumbnails, syncs online status and counts duplicate suggestions.
+- **Full refresh** - re-checks the whole library and the complete site catalog (missing videos, deleted videos, fresh details). Runs for hours, can be stopped and continued at any time and can stop itself after N hours.
+- **Duplicates** - finds re-uploads by comparing thumbnail frames. Suggestions are split into *sure* and *unsure*; sure groups can be merged in one go, mixed groups can be split. Merging hides the copies, combines tags/views/rating and moves your likes, plays and watchlists to the kept video; copies stay as playback fallback and can be unmerged.
+- **Your data is safe** - videos that are gone online are only deleted if they have no personal data (likes, plays, rating, history, watchlists); otherwise they stay hidden.
+- **Ratings weighted by votes** - a 100 % rating from 3 votes no longer beats 95 % from 2,000 votes (prior configurable in Settings).
+- **Actress detection** from a performer directory, with review and suggestions on the Enrichment page.
+- Upload date, vote count, resolution, fps and bitrate per video; "Latest" sorts by upload date.
+
 > **Important Update Notice:**
 > If you are updating from a version < 1.0.15, **rename your database file** from `deovrscraper.db` to `vrscraper.db`.
 
@@ -12,8 +21,8 @@ VR video metadata scraper with web UI and VR headset integration (DeoVR, HereSph
 2. (Optional) Edit `appsettings.json` to set a different port than 5001.
 3. Run `vrScraper.exe`.
 4. Open `http://[YOUR-IP]:[PORT]` in your browser.
-5. Start the scraper and scrape a few pages, reload the page when finished.
-6. Leave the application running.
+5. Press **Scrape** on the home page. For a complete library run **Full refresh…** once (takes hours, can be paused).
+6. Leave the application running - the scrape pipeline runs nightly.
 
 ### Docker
 ```bash
@@ -45,9 +54,12 @@ In the HereSphere browser, open `http://[YOUR-IP]:[PORT]/heresphere`
 In the DeoVR browser, open `http://[YOUR-IP]:[PORT]/deovr`
 
 ## Updating
-1. Backup `appsettings.json` and `vrscraper.db`.
+1. Stop the application, then back up `appsettings.json` and `vrscraper.db`.
 2. Download the latest release and replace the old files.
 3. Restore your backed-up files.
+4. Start the application - database migrations are applied automatically on startup.
+
+> **Updating from v1.2.16 or older:** run **Full refresh…** once after the update. It fills the new data (upload date, vote count, fps, thumbnail fingerprints) for existing videos, adds missing videos from the site catalog and prepares the duplicate suggestions. It takes several hours at the default request gap of 0.5 s; you can stop it and continue later.
 
 ## Development
 ```bash

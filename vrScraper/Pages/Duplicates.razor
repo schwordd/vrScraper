@@ -45,7 +45,11 @@
                 <span class="dup-muted">(@ProgressPercent% · new videos are analysed automatically after each scrape)</span>
             </div>
             <div class="dup-actions">
-                @if (DuplicateService.HashingInProgress)
+                @if (DuplicateService.HashingByPipeline)
+                {
+                    <span class="dup-muted">running as part of Scrape - use Stop on the home page</span>
+                }
+                else if (DuplicateService.HashingInProgress)
                 {
                     <button class="btn btn-sm btn-outline-secondary" @onclick="StopHashing">
                         <i class="icon-square"></i> Stop
@@ -69,8 +73,8 @@
 
     @* ---------------- View switch ---------------- *@
     <div class="dup-tabs">
-        <button class="@(_view == View.Suggestions ? "active" : "")" @onclick="() => _view = View.Suggestions">Suggestions</button>
-        <button class="@(_view == View.Merged ? "active" : "")" @onclick="ShowMerged">Merged@(_merged != null ? $" ({_merged.Count})" : "")</button>
+        <button class="@(_view == View.Suggestions ? "active" : "")" disabled="@_busy" @onclick="() => _view = View.Suggestions">Suggestions</button>
+        <button class="@(_view == View.Merged ? "active" : "")" disabled="@_busy" @onclick="ShowMerged">Merged@(_merged != null ? $" ({_merged.Count})" : "")</button>
     </div>
 
     @if (_view == View.Suggestions)
@@ -94,7 +98,7 @@
                     <span class="dup-muted">@_groups.Count group(s) · @_groups.Sum(g => g.Videos.Count) videos</span>
                 }
             </div>
-            <p class="dup-hint">The suggested video to keep is ranked by fps, bitrate, duration and views. "Check quality" loads fps/bitrate from the site (a few rate-limited requests).</p>
+            <p class="dup-hint">The suggested video to keep is ranked by resolution, fps, bitrate, duration and views. "Check quality" loads fps/bitrate from the site (a few rate-limited requests).</p>
             @if (_groups != null && _groups.Count > 0 && !_busy)
             {
                 <div class="dup-panel-row dup-filter-row">
@@ -105,7 +109,7 @@
                             <button class="@(_filter == Filter.Sure ? "active" : "")" @onclick="() => SetFilter(Filter.Sure)"
                                     title="All 3 frames match, duration within 5 s, no black frame">Sure (@SureCount.ToString("N0", CultureInfo.InvariantCulture))</button>
                             <button class="@(_filter == Filter.Unsure ? "active" : "")" @onclick="() => SetFilter(Filter.Unsure)"
-                                    title="Only some frames match or the duration differs - often the same studio set with a different performer. Check these yourself.">Unsure (@((_groups.Count - SureCount).ToString("N0", CultureInfo.InvariantCulture)))</button>
+                                    title="Only some frames match or the duration differs - often the same studio set with a different actress. Check these yourself.">Unsure (@((_groups.Count - SureCount).ToString("N0", CultureInfo.InvariantCulture)))</button>
                         </div>
                     </div>
                     @if (SureCount > 0)
@@ -143,7 +147,7 @@
                     <div class="dup-group-head">
                         <span class="dup-group-title">
                             <span class="@(group.IsConfident ? "dup-sure-badge" : "dup-unsure-badge")"
-                                  title="@(group.IsConfident ? "All 3 frames match, duration within 5 s" : "Only partly matching - check performer and scene")">@(group.IsConfident ? "sure" : "unsure")</span>
+                                  title="@(group.IsConfident ? "All 3 frames match, duration within 5 s, no black frame" : "Only partly matching - check actress and scene")">@(group.IsConfident ? "sure" : "unsure")</span>
                             @if (group.ExtendsMergedGroup)
                             {
                                 <span class="dup-extends-badge" title="One of these videos already is a merged group - merging adds the others to it">adds to merged group</span>
@@ -632,8 +636,15 @@
 
     private async Task IgnoreGroup(DuplicateGroup group)
     {
-        await DuplicateService.IgnoreGroup(group.Videos.Select(v => v.Id).ToList());
-        _groups?.Remove(group);
+        try
+        {
+            await DuplicateService.IgnoreGroup(group.Videos.Select(v => v.Id).ToList());
+            _groups?.Remove(group);
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("alert", $"Failed: {ex.Message}");
+        }
     }
 
     private async Task Merge(DuplicateGroup group)

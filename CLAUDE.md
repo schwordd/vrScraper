@@ -36,7 +36,7 @@ No test projects exist in this solution.
 
 ## Architecture Overview
 
-VrScraper is an ASP.NET Core 8.0 / Blazor Server application that scrapes VR video metadata and serves it via API endpoints compatible with VR players (DeoVR, HereSphere). Uses SQLite via EF Core, Serilog for logging, HtmlAgilityPack + RestSharp for scraping.
+VrScraper is an ASP.NET Core (.NET 10) / Blazor Server application that scrapes VR video metadata and serves it via API endpoints compatible with VR players (DeoVR, HereSphere). Uses SQLite via EF Core, Serilog for logging, HtmlAgilityPack + RestSharp for scraping.
 
 ### Project Structure (single project: `vrScraper/`)
 
@@ -47,17 +47,22 @@ VrScraper is an ASP.NET Core 8.0 / Blazor Server application that scrapes VR vid
   - `VideoProxyController` (`GET /api/videoproxy/{videoId}`) — video streaming with range requests
 - **Services/** — business logic, all registered as **singletons** in `Program.cs`
   - `VideoService` — in-memory cache of all videos (loaded once at startup), playback tracking, likes/dislikes
-  - `EpornerScraper` — web scraper with adaptive rate limiting and CancellationToken support
-  - `ScheduledScrapingService` — BackgroundService for automated daily scraping
+  - `ScheduledScrapingService` — BackgroundService for the nightly run (Eporner: scrape pipeline; skipped while another operation runs)
+  - `DuplicateService` / `DuplicateMerger` — thumbnail perceptual hashes (frames 4/8/12), duplicate suggestions (sure/unsure tiers), merge/unmerge/split; videos with personal data are never deleted (`HasPersonalDataAsync`)
+  - `PerformerDirectoryService` — actress directory import, title matching, review and suggestions
+  - `ResilientHttp` — shared HTTP client with one central per-host request gap (setting `Site:eporner.com:RequestIntervalMs`, default 500 ms)
+  - `RatingScore` — central vote-weighted (Bayesian) site rating used by sorting, tabs, HereSphere stars and leaderboard
   - `SettingService` — in-memory cache of DB settings (key-value)
   - `TabService` — CRUD for configurable content tabs
+- **Scrapers/** — site scrapers (`ScraperRegistry`); `EpornerScraper` is split into partials: `.cs` (page parsing, enrichment), `.Api.cs` (Eporner API v2: new videos, status sync, revive), `.Pipeline.cs` (scrape pipeline and resumable full refresh, state in Settings `Site:eporner.com:FullRefresh*`)
+- **Normalization/** — title normalization (leet/confusables decoding), soft-tag filtering
 - **DB/** — EF Core with SQLite
-  - `VrScraperContext` — DbContext with 5 DbSets: VideoItems, Stars, Tags, Tabs, Settings
+  - `VrScraperContext` — DbContext with DbSets: VideoItems, Stars, Tags, VideoStars, VideoTags, Tabs, Settings, ScrapeLogs, PlaybackEvents, VideoEngagements, DailySnapshots, VideoFrameHashes, DuplicateIgnores, KnownPerformers
   - `Models/` — `DbVideoItem`, `DbStar`, `DbTag`, `DbVrTab`, `DbSetting` (many-to-many between videos↔stars and videos↔tags)
-  - `Migrations/` — 17 migration files
+  - `Migrations/` — EF Core migrations (applied automatically at startup); strip the BOM from generated migration files
   - `Seed/DbDefaults.cs` — seeds default tabs and settings on startup
-- **Pages/** — Blazor pages: Index, Videos, Settings, Tabs, Live
-- **Components/** — ScrapingTools, VideoPlayer, TagOverview, ActorOverview (with SignalR for real-time scraping progress)
+- **Pages/** — Blazor pages: Index (scraping), Videos, Duplicates, Enrichment, Tags, Tabs, Statistics, Graph, Live, Settings, Login
+- **Components/** — ScrapingTools (Scrape / Full refresh / Advanced single steps, progress via timer poll), ActressDetection, ActressLeaderboard, VideoCard, VideoPlayer, TagOverview, ActorOverview and charts
 
 ### Key Design Decisions
 

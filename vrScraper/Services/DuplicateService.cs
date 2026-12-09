@@ -94,10 +94,13 @@ namespace vrScraper.Services
 
     public void StopHashing() => _cts?.Cancel();
 
+    public bool HashingByPipeline { get; private set; }
+
     public async Task RunHashingAsync(CancellationToken ct)
     {
       if (_hashingInProgress) return; // laeuft bereits (z. B. per Button gestartet)
       _hashingInProgress = true;
+      HashingByPipeline = true;
       try
       {
         await RunHashing(ct);
@@ -105,6 +108,7 @@ namespace vrScraper.Services
       finally
       {
         _hashingInProgress = false;
+        HashingByPipeline = false;
         _hashingStatus = string.Empty;
       }
     }

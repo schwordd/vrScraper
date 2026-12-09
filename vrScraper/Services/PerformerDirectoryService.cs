@@ -38,6 +38,7 @@ namespace vrScraper.Services
     private CancellationTokenSource? _cts;
 
     public bool InProgress => _inProgress;
+    public bool RunningInPipeline { get; private set; }
     public string Status => _status;
 
     // ------------------------------------------------------------------ runner
@@ -135,7 +136,7 @@ namespace vrScraper.Services
       logger.LogInformation("Performer directory imported: {Count} entries", imported);
     }
 
-    public async Task ImportIfDueAsync(bool force, CancellationToken ct)
+    public Task ImportIfDueAsync(bool force, CancellationToken ct) => RunInPipeline("Directory", async () =>
     {
       var (count, last) = await GetDirectoryInfo();
       var due = force || count == 0 || last == null || DateTime.UtcNow - last.Value > TimeSpan.FromDays(7);
@@ -143,10 +144,32 @@ namespace vrScraper.Services
         await ImportDirectory(ct);
       // Abgleich ueber alle Titel ist billig (Sekunden) - immer, damit neue Verzeichnisnamen greifen
       await MatchTitles(ct, null, pauseAtEnd: false);
-    }
+    });
 
     public Task MatchVideosAsync(IReadOnlyCollection<long> videoIds, CancellationToken ct) =>
-      videoIds.Count == 0 ? Task.CompletedTask : MatchTitles(ct, videoIds, pauseAtEnd: false);
+      videoIds.Count == 0 ? Task.CompletedTask : RunInPipeline("Match", () => MatchTitles(ct, videoIds, pauseAtEnd: false));
+
+    /// <summary>Pipeline-Aufruf: sperrt die Buttons auf der Seite, laeuft aber nicht doppelt neben einem manuellen Lauf.</summary>
+    private async Task RunInPipeline(string name, Func<Task> work)
+    {
+      if (_inProgress)
+      {
+        logger.LogInformation("Performer directory {Name} skipped: a manual run is in progress", name);
+        return;
+      }
+      _inProgress = true;
+      RunningInPipeline = true;
+      try
+      {
+        await work();
+      }
+      finally
+      {
+        _inProgress = false;
+        RunningInPipeline = false;
+        _status = string.Empty;
+      }
+    }
 
     // ------------------------------------------------------------------ title index + matching
 

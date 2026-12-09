@@ -21,7 +21,7 @@ namespace vrScraper.Scrapers
     private string _pipelineStep = string.Empty;
     public string PipelineStep => _pipelineStep;
 
-    public void StartScrapePipeline() => StartExclusive("Scrape", RunScrapePipeline);
+    public void StartScrapePipeline() => _ = StartExclusive("Scrape", RunScrapePipeline);
 
     // ------------------------------------------------------------------ Scrape (incremental, nightly)
 
@@ -85,9 +85,11 @@ namespace vrScraper.Scrapers
 
     public void StartFullRefresh(bool startOver, double? stopAfterHours)
     {
-      StartExclusive("Full refresh", ct => RunFullRefresh(startOver, ct));
+      // Nur wenn dieser Start wirklich lief - sonst wuerde die Zeitgrenze einen anderen laufenden Vorgang stoppen
+      if (!StartExclusive("Full refresh", ct => RunFullRefresh(startOver, ct)))
+        return;
       // "Eine Weile laufen lassen": stoppt wie der Stop-Knopf, der naechste Start macht dort weiter
-      if (stopAfterHours is > 0 && _scrapingInprogress)
+      if (stopAfterHours is > 0)
         _cancellationTokenSource?.CancelAfter(TimeSpan.FromHours(stopAfterHours.Value));
     }
 

@@ -26,12 +26,12 @@ namespace vrScraper.Scrapers
 
     // ------------------------------------------------------------------ runner
 
-    private void StartExclusive(string name, Func<CancellationToken, Task> work)
+    private bool StartExclusive(string name, Func<CancellationToken, Task> work)
     {
       if (_scrapingInprogress)
       {
         logger.LogWarning("{Name}: another operation is running, ignoring request", name);
-        return;
+        return false;
       }
 
       _scrapingInprogress = true;
@@ -72,11 +72,12 @@ namespace vrScraper.Scrapers
           logger.LogInformation("{Name} finished", name);
         }
       });
+      return true;
     }
 
-    public void StartApiScrapeNew(int daysBack) => StartExclusive("API scrape", ct => RunApiScrapeNewWithLog(daysBack, ct));
-    public void StartApiStatusSync() => StartExclusive("API status sync", SyncStatusViaApi);
-    public void StartApiRescrape() => StartExclusive("API reScrape", RescrapeViaApi);
+    public void StartApiScrapeNew(int daysBack) => _ = StartExclusive("API scrape", ct => RunApiScrapeNewWithLog(daysBack, ct));
+    public void StartApiStatusSync() => _ = StartExclusive("API status sync", SyncStatusViaApi);
+    public void StartApiRescrape() => _ = StartExclusive("API reScrape", RescrapeViaApi);
 
     // ------------------------------------------------------------------ 1. new videos
 
