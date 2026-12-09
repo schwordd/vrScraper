@@ -589,6 +589,8 @@
                         "views" => v.Views ?? 0,
                         _ => (double)(v.ReleasedUtc ?? DateTime.MinValue).Ticks
                     })
+                    // Gleichstand wie in den VR-Tabs aufloesen: Rating nach Aufrufen, sonst neuere Id zuerst
+                    .ThenByDescending(v => _currentSortOption == "rating" ? (double)(v.Views ?? 0) : v.Id)
                     .ToList();
             }
             
