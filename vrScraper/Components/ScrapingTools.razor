@@ -51,7 +51,7 @@
                <strong>step @_fr.PausedStep/7</strong>. Continue picks it up exactly there.</p>
         }
         <ul class="frw-steps">
-            <li class="@StepClass(1)">1. Status sync - minutes</li>
+            <li class="@StepClass(1)">1. Status sync - about 15 minutes (API checked gently, plus a page check per removed video)</li>
             <li class="@StepClass(2)">2. Catalog comparison (all VR 4K online) - @FormatHours(EstimateCatalog())@(paused && _fr.CatalogPage > 0 ? $", at page {_fr.CatalogPage:N0}" : "")</li>
             <li class="@StepClass(3)">3. Details of missing videos - @FormatHours(EstimateMissing())@(_fr.PausedStep <= 2 ? " (rough: ~25 % of the catalog is missing)" : $" ({_fr.UnparsedVideos:N0} videos)")</li>
             <li class="@StepClass(4)">4. Actress directory - minutes</li>

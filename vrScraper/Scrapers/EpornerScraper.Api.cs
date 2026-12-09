@@ -343,6 +343,9 @@ namespace vrScraper.Scrapers
     /// Checks every Eporner video via the API status endpoint (100 per request).
     /// Deletes a video only when the API says removed/unknown AND its page answers 404.
     /// </summary>
+    /// <summary>Extra pause between status batches (on top of the central request gap).</summary>
+    private static readonly TimeSpan StatusBatchGap = TimeSpan.FromSeconds(1.5);
+
     public async Task SyncStatusViaApi(CancellationToken ct)
     {
       using var scope = serviceProvider.CreateScope();
@@ -400,6 +403,10 @@ namespace vrScraper.Scrapers
             unavailable++;
         }
         _scrapingStatus = $"API status: {Math.Min(i + 100, hashes.Count)}/{hashes.Count} - active {active}, gone {gone.Count}, unavailable {unavailable}";
+        // Status-Abfragen mit 100 IDs sind schwer: im 0,5-s-Takt wurde die Verbindung nach ~90 s gekappt (Dez 2026).
+        // Eigene, groessere Pause nur hier - ~360 Abfragen fuer 36k Videos dauern so ~12 statt ~3 Minuten.
+        if (i + 100 < hashes.Count)
+          await Task.Delay(StatusBatchGap, ct);
       }
 
       // Videos die laut API abspielbar sind: Fehlermarkierung zuruecksetzen
