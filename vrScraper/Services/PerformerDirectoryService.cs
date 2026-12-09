@@ -269,10 +269,11 @@ namespace vrScraper.Services
 
       // Andere Schreibweisen (Aliase) gehoeren zu einer bestehenden Darstellerin: Treffer dort verknuepfen
       var aliasLinks = 0;
+      var existingStarIds = (await context.Stars.AsNoTracking().Select(s => s.Id).ToListAsync(ct)).ToHashSet();
       foreach (var alias in StarAliases.AliasNames.ToList())
       {
         ct.ThrowIfCancellationRequested();
-        if (StarAliases.StarIdFor(alias) is not long targetId) continue;
+        if (StarAliases.StarIdFor(alias) is not long targetId || !existingStarIds.Contains(targetId)) continue;
         var aliasWords = NameWords(alias);
         if (aliasWords == null) continue;
         var aliasHits = FindName(index, aliasWords);
@@ -399,7 +400,8 @@ namespace vrScraper.Services
 
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
-      var star = await context.Stars.FirstOrDefaultAsync(s => s.Name.ToLower() == name.ToLower());
+      // Vergleich im Speicher: SQLite lower() kennt nur ASCII (Umlaute/Akzente)
+      var star = (await context.Stars.ToListAsync()).FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
       if (star == null)
       {
         star = new DbStar { Name = name };
@@ -513,6 +515,9 @@ namespace vrScraper.Services
       }
 
       await KeepDetected([starId]);
+      // Aliase der geloeschten Darstellerin sind per FK mitgeloescht - Zuordnung im Speicher nachziehen
+      using (var scope = serviceProvider.CreateScope())
+        await StarAliases.ReloadAsync(scope.ServiceProvider.GetRequiredService<VrScraperContext>());
       await videoService.RefreshVideos(affected);
     }
 

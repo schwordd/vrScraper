@@ -438,6 +438,17 @@ namespace vrScraper.Scrapers
           else
             active++;
         }
+
+        var tombstones = byHash.Values.Count(v => v.Removed);
+        if (tombstones > 50 && reviveCandidates.Count == tombstones)
+          logger.LogWarning("Status sync: none of {Count} removed videos is on the removed-videos list - list format changed? Revive checks limited", tombstones);
+        // Wiederbelebung ist selten: hoechstens 100 Seitenpruefungen pro Lauf, zufaellig - der Rest kommt spaeter dran
+        // (sonst wuerde z. B. ein geaendertes Listenformat jede Nacht tausende Seitenaufrufe ausloesen)
+        if (reviveCandidates.Count > 100)
+        {
+          var random = new Random();
+          reviveCandidates = reviveCandidates.OrderBy(_ => random.Next()).Take(100).ToList();
+        }
       }
 
       // Videos die laut API abspielbar sind: Fehlermarkierung zuruecksetzen

@@ -115,7 +115,8 @@ namespace vrScraper.Services
       {
         if (CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark) continue;
         var lower = char.ToLowerInvariant(c);
-        if (lower is >= 'a' and <= 'z') sb.Append(lower);
+        // Alle Buchstaben behalten (auch Kyrillisch, ø, ß) - sonst wuerden verschiedene Namen gleich
+        if (char.IsLetter(lower)) sb.Append(lower);
         else if (char.IsWhiteSpace(lower)) sb.Append(' ');
       }
       return string.Join(' ', sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
@@ -242,6 +243,8 @@ namespace vrScraper.Services
         await context.SaveChangesAsync();
         await ReplaceInTabs(context, mergeName, keepName);
         await tx.CommitAsync();
+        // Alias sofort wirksam (billig) - laufende Scrapes legen den Namen sonst neu an; Video-Cache spaeter gesammelt
+        await StarAliases.ReloadAsync(context);
       }
 
       logger.LogInformation("Actress '{Merge}' merged into '{Keep}' (now an alias)", mergeName, keepName);
@@ -294,8 +297,9 @@ namespace vrScraper.Services
         oldName = star.Name;
 
         // Name gibt es schon als andere Darstellerin -> zusammenfuehren statt doppelt
-        var lower = newName.ToLower();
-        var existing = await context.Stars.FirstOrDefaultAsync(s => s.Id != starId && s.Name.ToLower() == lower);
+        // Vergleiche im Speicher: SQLite lower() kennt nur ASCII
+        var existing = (await context.Stars.Where(s => s.Id != starId).ToListAsync())
+          .FirstOrDefault(s => string.Equals(s.Name, newName, StringComparison.OrdinalIgnoreCase));
         if (existing != null)
         {
           if (await MergeCore(existing.Id, starId)) await AfterChange();
@@ -303,7 +307,8 @@ namespace vrScraper.Services
         }
 
         // Neuer Name war bisher eine andere Schreibweise -> kein Alias mehr
-        var aliasRows = await context.StarAliases.Where(a => a.Name.ToLower() == lower).ToListAsync();
+        var aliasRows = (await context.StarAliases.ToListAsync())
+          .Where(a => string.Equals(a.Name, newName, StringComparison.OrdinalIgnoreCase)).ToList();
         context.StarAliases.RemoveRange(aliasRows);
         star.Name = newName;
         await context.SaveChangesAsync();
@@ -351,9 +356,9 @@ namespace vrScraper.Services
 
     private static async Task AddAlias(VrScraperContext context, long starId, string alias, string actressName)
     {
-      if (string.Equals(alias, actressName, StringComparison.Ordinal)) return;
-      var lower = alias.ToLower();
-      if (await context.StarAliases.AnyAsync(a => a.Name.ToLower() == lower)) return;
+      // Nur Gross-/Kleinschreibung anders: die Aufloesung ist ohnehin case-insensitiv, kein Alias noetig
+      if (string.Equals(alias, actressName, StringComparison.OrdinalIgnoreCase)) return;
+      if ((await context.StarAliases.Select(a => a.Name).ToListAsync()).Any(n => string.Equals(n, alias, StringComparison.OrdinalIgnoreCase))) return;
       context.StarAliases.Add(new DbStarAlias { Name = alias, StarId = starId });
       await context.SaveChangesAsync();
     }
@@ -378,7 +383,8 @@ namespace vrScraper.Services
 
       string Replace(string? json)
       {
-        if (string.IsNullOrEmpty(json) || !json.Contains(from, StringComparison.OrdinalIgnoreCase)) return json ?? "[]";
+        // Kein Substring-Vorfilter: der Serializer schreibt Umlaute/Apostrophe als \uXXXX
+        if (string.IsNullOrEmpty(json)) return json ?? "[]";
         List<string> list;
         try { list = JsonSerializer.Deserialize<List<string>>(json) ?? []; }
         catch (JsonException) { return json; }

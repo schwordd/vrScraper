@@ -55,7 +55,16 @@ namespace vrScraper.Scrapers
       // Standard: Delta ueber die Liste entfernter Videos (1 Anfrage). Komplett nur nachts, wenn in den Settings gewuenscht.
       var fullStatus = scheduled && serviceProvider.GetRequiredService<ISettingService>().GetSettingValue(NightlyFullStatusSyncKey) == "true";
       SetStep(4, steps, fullStatus ? "Status sync (full)" : "Status sync");
-      await SyncStatusViaApi(fullStatus, ct);
+      try
+      {
+        await SyncStatusViaApi(fullStatus, ct);
+      }
+      catch (Exception ex) when (!fullStatus && ex is not OperationCanceledException)
+      {
+        // Liste nicht ladbar (Netz, Format) - einmal den vollstaendigen Weg ueber die Status-API gehen
+        logger.LogWarning("Status sync via removed-videos list failed ({Message}) - falling back to the full API check", ex.GetBaseException().Message);
+        await SyncStatusViaApi(true, ct);
+      }
 
       // 5. Dubletten-Vorschlaege zaehlen (gemergt wird nie automatisch)
       SetStep(5, steps, "Duplicate check");
