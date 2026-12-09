@@ -552,7 +552,6 @@
                 var allUnwatched = filteredItems.Where(v => v.PlayCount == 0).ToList();
                 var mean = vrScraper.Services.RatingScore.Mean(items);
                 sortedItems = allUnwatched
-                    .Where(a => a.SiteRating.HasValue)
                     .OrderByDescending(a => vrScraper.Services.RatingScore.Weighted(a, mean))
                     .ThenByDescending(a => a.Views ?? 0)
                     .ToList();

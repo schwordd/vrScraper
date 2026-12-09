@@ -203,6 +203,12 @@ namespace vrScraper
         if (fixedRatings > 0)
           Console.WriteLine($"Fixed {fixedRatings} video(s) with unnormalized SiteRating.");
 
+        // Videos without any vote were stored as 0 % (the API reports them as "0.00") - they are unrated
+        int unrated = context.Database.ExecuteSqlRaw(
+          "UPDATE VideoItems SET SiteRating = NULL WHERE SiteRating = 0 AND (RatingCount IS NULL OR RatingCount = 0)");
+        if (unrated > 0)
+          Console.WriteLine($"Marked {unrated} video(s) without votes as unrated (was 0 %).");
+
         // Merge case-insensitive tag duplicates (e.g. "Big tits" soft-tag + "Big Tits" category)
         var allTags = context.Tags.ToList();
         var tagGroups = allTags.GroupBy(t => t.Name.ToLowerInvariant()).Where(g => g.Count() > 1);

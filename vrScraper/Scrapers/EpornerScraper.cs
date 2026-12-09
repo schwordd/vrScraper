@@ -645,6 +645,8 @@ namespace vrScraper.Scrapers
                     && int.TryParse(countVal.ToString(), out var ratingCount) && ratingCount >= 0)
                 {
                   videoDetails.RatingCount = ratingCount;
+                  if (ratingCount == 0)
+                    videoDetails.Rating = null; // ohne Stimmen ist "0 %" keine Bewertung
                 }
               }
 

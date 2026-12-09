@@ -234,8 +234,9 @@ namespace vrScraper.Scrapers
     [JsonPropertyName("quality")] public ApiQuality? Quality { get; set; }
 
     /// <summary>Rating normalized to 0..1 like the page scraper stores it (API: 0..5).</summary>
+    /// <summary>Rating 0..1, or null for "0.00" - the API reports videos without any vote as 0.00, not as unrated.</summary>
     public double? RatingNormalized =>
-      double.TryParse(Rate, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var r)
+      double.TryParse(Rate, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var r) && r > 0
         ? Math.Clamp(r / 5.0, 0, 1)
         : null;
 

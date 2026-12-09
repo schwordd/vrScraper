@@ -76,7 +76,8 @@ namespace vrScraper.Services
             {
               var allUnwatched = allItems.Where(x => x.PlayCount == 0);
               var mean = RatingScore.Mean(allItems);
-              var list = allUnwatched.Where(a => a.SiteRating.HasValue)
+              // Ohne Stimmen zaehlt der Durchschnitt (RatingScore.Weighted) - neue Videos fallen nicht heraus
+              var list = allUnwatched
                   .OrderByDescending(a => RatingScore.Weighted(a, mean))
                   .ThenByDescending(a => a.Views ?? 0)
                   .ToList();
@@ -93,7 +94,8 @@ namespace vrScraper.Services
             {
               var allUnwatched = allItems.Where(x => x.PlayCount == 0);
               var mean = RatingScore.Mean(allItems);
-              var list = allUnwatched.Where(a => a.SiteRating.HasValue)
+              // Ohne Stimmen zaehlt der Durchschnitt (RatingScore.Weighted) - neue Videos fallen nicht heraus
+              var list = allUnwatched
                   .OrderByDescending(a => RatingScore.Weighted(a, mean))
                   .ThenByDescending(a => a.Views ?? 0)
                   .ToList();
@@ -159,7 +161,6 @@ namespace vrScraper.Services
 
             var meanCustom = RatingScore.Mean(matchingItems);
             var customList = matchingItems
-                .Where(a => a.SiteRating.HasValue)
                 .OrderByDescending(a => RatingScore.Weighted(a, meanCustom))
                 .ThenByDescending(a => a.Views ?? 0)
                 .ToList();
