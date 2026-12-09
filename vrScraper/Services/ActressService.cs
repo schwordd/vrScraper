@@ -11,7 +11,9 @@ namespace vrScraper.Services
   /// <summary>A video shown as visual help next to an actress.</summary>
   public record ActressVideo(long Id, string Title, string? Thumbnail, long Views);
 
-  public record ActressInfo(long Id, string Name, int VideoCount, IReadOnlyList<string> Aliases, bool InDirectory, IReadOnlyList<ActressVideo> Videos);
+  /// <param name="SiteVideoCount">Videos of this name on the whole site (performer directory), null if not listed.</param>
+  public record ActressInfo(long Id, string Name, int VideoCount, IReadOnlyList<string> Aliases, bool InDirectory, IReadOnlyList<ActressVideo> Videos,
+    int? SiteVideoCount = null);
 
   /// <summary>Two actresses that are probably the same person (different spelling).</summary>
   public record ActressDuplicate(ActressInfo A, ActressInfo B, int SharedVideos, bool IsConfident, IReadOnlyList<ActressVideo> Shared);
@@ -77,8 +79,9 @@ namespace vrScraper.Services
         {
           var a = infos[p.A];
           var b = infos[p.B];
-          // Vorschlag: die mit mehr Videos zuerst (= wird behalten)
-          if (b.VideoCount > a.VideoCount) (a, b) = (b, a);
+          // Vorschlag zum Behalten (links): gaengigste Schreibweise = mehr Videos auf der ganzen Seite,
+          // dann normale Schreibung vor GROSSSCHRIFT, dann mehr Videos in der eigenen Bibliothek
+          if (PreferAsKeep(b, a)) (a, b) = (b, a);
           var sharedVideos = p.SharedGroups.Where(byId.ContainsKey).Select(id => byId[id])
             .OrderByDescending(v => v.Views ?? 0).Take(ThumbsPerActress)
             .Select(v => new ActressVideo(v.Id, v.NormalizedTitle ?? v.Title, v.Thumbnail, v.Views ?? 0)).ToList();
@@ -89,6 +92,19 @@ namespace vrScraper.Services
         .ThenByDescending(d => d.A.VideoCount + d.B.VideoCount)
         .ToList();
     }
+
+    private static bool PreferAsKeep(ActressInfo x, ActressInfo y)
+    {
+      var sx = x.SiteVideoCount ?? -1;
+      var sy = y.SiteVideoCount ?? -1;
+      if (sx != sy) return sx > sy;
+      var capsX = IsAllCaps(x.Name);
+      var capsY = IsAllCaps(y.Name);
+      if (capsX != capsY) return !capsX;
+      return x.VideoCount > y.VideoCount;
+    }
+
+    private static bool IsAllCaps(string s) => s.Any(char.IsLetter) && s.Where(char.IsLetter).All(char.IsUpper);
 
     /// <summary>Lowercase, accents removed, only letters and single spaces.</summary>
     public static string Normalize(string name)
@@ -160,8 +176,10 @@ namespace vrScraper.Services
         .GroupBy(a => a.StarId).ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(a => a.Name).OrderBy(n => n).ToList());
       var links = await context.VideoStars.AsNoTracking().Where(vs => ids.Contains(vs.StarId))
         .Select(vs => new { vs.StarId, vs.VideoId }).ToListAsync();
-      var directoryNames = (await context.KnownPerformers.AsNoTracking().Select(p => p.Name).ToListAsync())
-        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+      // Videos je Name auf der ganzen Seite (Verzeichnis kann denselben Namen mehrfach fuehren - groesster Wert)
+      var directoryCounts = (await context.KnownPerformers.AsNoTracking().Select(p => new { p.Name, p.VideoCount }).ToListAsync())
+        .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+        .ToDictionary(g => g.Key, g => g.Max(p => p.VideoCount), StringComparer.OrdinalIgnoreCase);
 
       // Sichtbare Videos (gemergte Kopien zaehlen als ihre Gruppe) als Bild-Hilfe
       var all = await videoService.GetAllVideoItemsIncludingMerged();
@@ -176,9 +194,11 @@ namespace vrScraper.Services
       return stars.ToDictionary(s => s.Id, s =>
       {
         var videos = videosByStar.GetValueOrDefault(s.Id) ?? [];
-        return new ActressInfo(s.Id, s.Name, videos.Count, aliases.GetValueOrDefault(s.Id) ?? [], directoryNames.Contains(s.Name),
+        int? siteCount = directoryCounts.TryGetValue(s.Name, out var dc) ? dc : null;
+        return new ActressInfo(s.Id, s.Name, videos.Count, aliases.GetValueOrDefault(s.Id) ?? [], siteCount != null,
           videos.OrderByDescending(v => v.Views ?? 0).Take(ThumbsPerActress)
-            .Select(v => new ActressVideo(v.Id, v.NormalizedTitle ?? v.Title, v.Thumbnail, v.Views ?? 0)).ToList());
+            .Select(v => new ActressVideo(v.Id, v.NormalizedTitle ?? v.Title, v.Thumbnail, v.Views ?? 0)).ToList(),
+          siteCount);
       });
     }
 

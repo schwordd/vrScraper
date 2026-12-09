@@ -96,8 +96,15 @@
                                 }
                             </div>
                             <div class="ad2-sub">
-                                @actress.VideoCount video@(actress.VideoCount == 1 ? "" : "s")
-                                @if (actress.InDirectory) { <span class="ad2-dir" title="Listed in the site's performer directory">directory</span> }
+                                @actress.VideoCount video@(actress.VideoCount == 1 ? "" : "s") here
+                                @if (actress.SiteVideoCount is int site)
+                                {
+                                    <span class="ad2-dir" title="Videos with this spelling on the whole site (performer directory) - the more common spelling is suggested to keep">Eporner: @site.ToString("N0", CultureInfo.InvariantCulture) videos</span>
+                                }
+                                else
+                                {
+                                    <span class="ad2-dir ad2-nodir" title="Not in the site's performer directory">not in directory</span>
+                                }
                                 @foreach (var alias in actress.Aliases) { <span class="ad2-alias" title="Already merged spelling">@alias</span> }
                             </div>
                             <div class="ad2-thumbs">
