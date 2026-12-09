@@ -388,13 +388,14 @@
                                         <span><i class="icon-gauge"></i> @(copy.BitrateKbps.HasValue ? $"{copy.BitrateKbps / 1000.0:F1} Mbit/s" : "? Mbit/s")</span>
                                     </div>
                                     <div class="dup-card-actions">
-                                        <button class="btn btn-sm btn-outline-success" @onclick="() => MakeKept(copy)" title="Make this copy the kept video (your data moves along)">
+                                        <button class="btn btn-sm btn-outline-success" @onclick="() => MakeKept(copy)" disabled="@(copy.RemovedOnlineUtc != null || copy.HiddenUtc != null)"
+                                                title="@(copy.RemovedOnlineUtc != null || copy.HiddenUtc != null ? "Removed online or hidden - cannot be the kept video" : "Make this copy the kept video (your data moves along)")">
                                             <i class="icon-check"></i> Make kept
                                         </button>
                                         <button class="btn btn-sm btn-outline-secondary" @onclick="() => SetTitle(group, copy.NormalizedTitle ?? copy.Title)" title="Use this copy's title for the group">
                                             <i class="icon-type"></i> Use title
                                         </button>
-                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => Unmerge(copy)" title="Show this copy again as a separate video (it starts without likes/plays)">
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => Unmerge(copy)" title="Show this copy again as a separate video (it starts without likes/plays) - it will not be suggested with this group again">
                                             <i class="icon-undo-2"></i> Unmerge
                                         </button>
                                     </div>
@@ -709,7 +710,7 @@
 
     private async Task Unmerge(DbVideoItem copy)
     {
-        if (!await JS.InvokeAsync<bool>("confirm", "Show this copy again as a separate video?\n\nLikes, plays and history stay with the kept video."))
+        if (!await JS.InvokeAsync<bool>("confirm", "Show this copy again as a separate video?\n\nLikes, plays and history stay with the kept video. It will not be suggested as a duplicate of this group again."))
             return;
 
         await RunBusy("Unmerging…", async () =>

@@ -211,7 +211,11 @@ namespace vrScraper.Scrapers
         if (!DateTime.TryParseExact(Added, "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture,
               System.Globalization.DateTimeStyles.None, out var local))
           return null;
-        return TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), SiteTimeZone);
+        local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
+        // Zeitumstellung im Fruehjahr: 02:00-02:59 gibt es lokal nicht - ConvertTimeToUtc wuerde werfen
+        if (SiteTimeZone.IsInvalidTime(local))
+          local = local.AddHours(1);
+        return TimeZoneInfo.ConvertTimeToUtc(local, SiteTimeZone);
       }
     }
 

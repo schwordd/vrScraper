@@ -86,91 +86,51 @@ namespace vrScraper.Services
       }
     }
 
-    public async Task AddVideoToWatchlist(long tabId, long videoId)
+    public Task AddVideoToWatchlist(long tabId, long videoId) => ModifyWatchlist(tabId, ids =>
     {
-      DbVrTab? tab;
-      lock (_tabsLock)
-      {
-        tab = tabs.FirstOrDefault(t => t.Id == tabId && t.Type == "WATCHLIST");
-      }
-      if (tab == null) return;
+      var idStr = videoId.ToString();
+      if (ids.Contains(idStr)) return (false, 0);
+      ids.Insert(0, idStr);
+      return (true, 1);
+    });
 
-      var videoIds = tab.VideoWhitelistList.ToList();
-      var videoIdStr = videoId.ToString();
-      if (videoIds.Contains(videoIdStr)) return;
+    public Task RemoveVideoFromWatchlist(long tabId, long videoId) => ModifyWatchlist(tabId, ids =>
+    {
+      var removed = ids.Remove(videoId.ToString());
+      return (removed, removed ? 1 : 0);
+    });
 
-      videoIds.Insert(0, videoIdStr);
-      tab.VideoWhitelistList = videoIds;
+    public Task<int> RemoveWatchedVideosFromWatchlist(long tabId, HashSet<long> watchedVideoIds) => ModifyWatchlist(tabId, ids =>
+    {
+      var removed = ids.RemoveAll(id => long.TryParse(id, out var vid) && watchedVideoIds.Contains(vid));
+      return (removed > 0, removed);
+    });
 
+    /// <summary>
+    /// Read-modify-write on the current DB row, not on the cached tab: a merge rewrites watchlist ids in the DB
+    /// (copy -> kept video) and saving a stale cached copy would bring the old ids back.
+    /// </summary>
+    private async Task<int> ModifyWatchlist(long tabId, Func<List<string>, (bool Changed, int Result)> change)
+    {
       using var scope = serviceProvider.CreateScope();
       var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
-      context.Tabs.Update(tab);
-      await context.SaveChangesAsync();
-
-      lock (_tabsLock)
-      {
-        var index = tabs.FindIndex(t => t.Id == tab.Id);
-        if (index != -1) tabs[index] = tab;
-      }
-    }
-
-    public async Task RemoveVideoFromWatchlist(long tabId, long videoId)
-    {
-      DbVrTab? tab;
-      lock (_tabsLock)
-      {
-        tab = tabs.FirstOrDefault(t => t.Id == tabId && t.Type == "WATCHLIST");
-      }
-      if (tab == null) return;
-
-      var videoIds = tab.VideoWhitelistList.ToList();
-      var videoIdStr = videoId.ToString();
-      if (!videoIds.Contains(videoIdStr)) return;
-
-      videoIds.Remove(videoIdStr);
-      tab.VideoWhitelistList = videoIds;
-
-      using var scope = serviceProvider.CreateScope();
-      var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
-      context.Tabs.Update(tab);
-      await context.SaveChangesAsync();
-
-      lock (_tabsLock)
-      {
-        var index = tabs.FindIndex(t => t.Id == tab.Id);
-        if (index != -1) tabs[index] = tab;
-      }
-    }
-
-    public async Task<int> RemoveWatchedVideosFromWatchlist(long tabId, HashSet<long> watchedVideoIds)
-    {
-      DbVrTab? tab;
-      lock (_tabsLock)
-      {
-        tab = tabs.FirstOrDefault(t => t.Id == tabId && t.Type == "WATCHLIST");
-      }
+      var tab = await context.Tabs.FirstOrDefaultAsync(t => t.Id == tabId && t.Type == "WATCHLIST");
       if (tab == null) return 0;
 
-      var videoIds = tab.VideoWhitelistList.ToList();
-      var before = videoIds.Count;
-      videoIds.RemoveAll(id => long.TryParse(id, out var vid) && watchedVideoIds.Contains(vid));
-      var removed = before - videoIds.Count;
-      if (removed == 0) return 0;
-
-      tab.VideoWhitelistList = videoIds;
-
-      using var scope = serviceProvider.CreateScope();
-      var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
-      context.Tabs.Update(tab);
-      await context.SaveChangesAsync();
+      var ids = tab.VideoWhitelistList.ToList();
+      var (changed, result) = change(ids);
+      if (changed)
+      {
+        tab.VideoWhitelistList = ids;
+        await context.SaveChangesAsync();
+      }
 
       lock (_tabsLock)
       {
         var index = tabs.FindIndex(t => t.Id == tab.Id);
         if (index != -1) tabs[index] = tab;
       }
-
-      return removed;
+      return result;
     }
   }
 }

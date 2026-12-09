@@ -321,6 +321,9 @@ namespace vrScraper.Scrapers
 
       _scrapingStatus = $"✓ API scrape finished - {newVideos.Count} new videos ({candidates.Count} VR 4K since {sinceUtc:yyyy-MM-dd})";
       logger.LogInformation("API scrape finished: {New} new, {Errors} errors, {Skipped} skipped", newVideos.Count, errorCount, skipped);
+      // Folgeschritte (Darstellerinnen-Abgleich, Dubletten) lesen den Speicher-Cache - neue Videos muessen drin sein
+      if (newVideos.Count > 0)
+        await vs.ReloadVideos();
       await Task.Delay(3000, ct);
 
       return new ScrapeResult(page - 1, newVideos.Count, candidates.Count - newVideos.Count - skipped, errorCount);
@@ -415,7 +418,7 @@ namespace vrScraper.Scrapers
 
       // --- Phase 2: second opinion from the video page before anything is deleted
       var throttle = new AdaptiveThrottle(logger, errorBackoffOnly: true);
-      int deleted = 0, kept = 0, unclear = 0, liveDespiteApi = 0;
+      int deleted = 0, tombstoned = 0, kept = 0, unclear = 0, liveDespiteApi = 0;
       var promotedAny = false;
       const int maxConsecutiveUnclear = 5;
 
@@ -450,6 +453,7 @@ namespace vrScraper.Scrapers
           deleted++;
           if (result == DuplicateMerger.RemovedOnlineResult.KeptAsTombstone)
           {
+            tombstoned++;
             promotedAny = true;
             logger.LogInformation("Status sync: video {Id} '{Title}' removed online - kept as invisible tombstone (duplicate group or personal data)", info.Id, info.Title);
           }
@@ -504,9 +508,12 @@ namespace vrScraper.Scrapers
 
       if (promotedAny)
         await serviceProvider.GetRequiredService<ITabService>().Initialize();
+      // Folgeschritte lesen den Speicher-Cache - geloeschte/wiederbelebte Videos muessen dort stimmen
+      if (deleted > 0 || revived > 0)
+        await vs.ReloadVideos();
 
-      _scrapingStatus = $"✓ API status sync finished - Ok: {active}, Dead: {deleted}, Errors: {unclear + kept} (gone per API: {gone.Count}, unavailable: {unavailable})";
-      logger.LogInformation("Status sync finished: {Deleted} deleted, {Kept} kept (page live), {Unclear} unclear", deleted, kept, unclear);
+      _scrapingStatus = $"✓ API status sync finished - Ok: {active}, Dead: {deleted} ({deleted - tombstoned} deleted, {tombstoned} kept hidden), Errors: {unclear + kept} (gone per API: {gone.Count}, unavailable: {unavailable})";
+      logger.LogInformation("Status sync finished: {Deleted} deleted, {Tombstoned} kept as tombstone, {Kept} kept (page live), {Unclear} unclear", deleted - tombstoned, tombstoned, kept, unclear);
       await Task.Delay(5000, ct);
     }
 

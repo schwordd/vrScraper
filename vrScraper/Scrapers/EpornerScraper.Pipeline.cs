@@ -279,6 +279,25 @@ namespace vrScraper.Scrapers
     /// Per video: API (fps, gone-check) + video page (categories, soft tags, actresses, views, rating, title,
     /// resolution, bitrate) + title enrichment. Oldest refresh first, so a stopped run continues where it ended.
     /// </summary>
+    /// <summary>
+    /// Fehlgeschlagenes Video ans Ende der Reihenfolge schieben (knapp vor den Laufstart): es wird beim Fortsetzen
+    /// erneut versucht, aber erst nach allen anderen - sonst blockieren immer dieselben kaputten Videos jeden Neustart.
+    /// </summary>
+    private async Task DeferFailedVideo(long id, DateTime runStartedUtc)
+    {
+      try
+      {
+        using var scope = serviceProvider.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+        var deferred = runStartedUtc.AddSeconds(-1);
+        await context.VideoItems.Where(v => v.Id == id).ExecuteUpdateAsync(s => s.SetProperty(v => v.LastScrapedUtc, deferred));
+      }
+      catch (Exception ex)
+      {
+        logger.LogDebug(ex, "Could not defer video {Id}", id);
+      }
+    }
+
     private async Task RefreshAllVideos(DateTime runStartedUtc, CancellationToken ct)
     {
       List<(long Id, string? Link)> videos;
@@ -351,6 +370,7 @@ namespace vrScraper.Scrapers
           errors++;
           consecutiveErrors++;
           logger.LogWarning("Full refresh: video {Id} failed ({Message})", id, ex.GetBaseException().Message);
+          await DeferFailedVideo(id, runStartedUtc);
           if (consecutiveErrors >= MaxConsecutiveErrors)
             throw new ScrapeBlockedException($"{consecutiveErrors} errors in a row (blocked?) - stopped at {i + 1}/{videos.Count}, start again later to continue");
           // Bei Fehlern zusaetzlich bremsen - die normale Taktung macht die zentrale Bremse pro Host

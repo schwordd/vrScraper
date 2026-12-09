@@ -190,6 +190,7 @@ namespace vrScraper.Services
       foreach (var dup in dups)
       {
         keep.Liked |= dup.Liked;
+        keep.Disliked |= dup.Disliked;
         keep.PlayCount += dup.PlayCount;
         keep.PlayDurationEst += dup.PlayDurationEst;
         if (dup.LocalRating.HasValue && (!keep.LocalRating.HasValue || dup.LocalRating > keep.LocalRating))
@@ -199,6 +200,7 @@ namespace vrScraper.Services
 
         // Uebertragen, nicht kopieren - sonst zaehlen Statistiken doppelt, falls das Mergen aufgehoben wird
         dup.Liked = false;
+        dup.Disliked = false;
         dup.PlayCount = 0;
         dup.PlayDurationEst = TimeSpan.Zero;
         dup.LocalRating = null;
@@ -261,6 +263,9 @@ namespace vrScraper.Services
     {
       var newKeep = await context.VideoItems.AsNoTracking().FirstAsync(v => v.Id == newKeepId);
       if (newKeep.DuplicateOfId == null) return; // ist schon das behaltene Video
+      // Online entfernt oder ausgeblendet: als behaltenes Video waere die ganze Gruppe unsichtbar
+      if (newKeep.RemovedOnlineUtc != null || newKeep.HiddenUtc != null)
+        throw new InvalidOperationException("This copy is removed online or hidden and cannot become the kept video.");
 
       var oldKeepId = newKeep.DuplicateOfId.Value;
       await context.VideoItems.Where(v => v.Id == newKeepId)
@@ -323,10 +328,14 @@ namespace vrScraper.Services
       return RemovedOnlineResult.KeptAsTombstone;
     }
 
-    /// <summary>True when the user ever interacted with the video - such a video must never be deleted automatically.</summary>
+    /// <summary>
+    /// True when the user ever interacted with the video - such a video must never be deleted automatically.
+    /// Hidden videos count too: the row must stay, otherwise a later scrape would add the video again.
+    /// </summary>
     public static async Task<bool> HasPersonalDataAsync(VrScraperContext context, DbVideoItem video)
     {
-      if (video.Liked || video.Disliked || video.PlayCount > 0 || video.LocalRating.HasValue || video.LastPlayedUtc.HasValue)
+      if (video.Liked || video.Disliked || video.PlayCount > 0 || video.LocalRating.HasValue || video.LastPlayedUtc.HasValue
+          || video.HiddenUtc.HasValue)
         return true;
       if (await context.PlaybackEvents.AnyAsync(e => e.VideoId == video.Id))
         return true;

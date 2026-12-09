@@ -59,10 +59,22 @@ namespace vrScraper.Services
 
     // ------------------------------------------------------------------ hashing
 
+    private readonly object _hashingStartLock = new();
+
+    /// <summary>Atomic check-and-set, so a button press during a pipeline run can't start a second run.</summary>
+    private bool TryBeginHashing()
+    {
+      lock (_hashingStartLock)
+      {
+        if (_hashingInProgress) return false;
+        _hashingInProgress = true;
+        return true;
+      }
+    }
+
     public void StartHashing()
     {
-      if (_hashingInProgress) return;
-      _hashingInProgress = true;
+      if (!TryBeginHashing()) return;
       _cts?.Dispose();
       _cts = new CancellationTokenSource();
       var token = _cts.Token;
@@ -98,8 +110,7 @@ namespace vrScraper.Services
 
     public async Task RunHashingAsync(CancellationToken ct)
     {
-      if (_hashingInProgress) return; // laeuft bereits (z. B. per Button gestartet)
-      _hashingInProgress = true;
+      if (!TryBeginHashing()) return; // laeuft bereits (z. B. per Button gestartet)
       HashingByPipeline = true;
       try
       {
@@ -283,6 +294,9 @@ namespace vrScraper.Services
       {
         logger.LogWarning("Thumbnail hashing aborted: {Reason}", abortReason);
         _hashingStatus = $"⚠ Aborted ({abortReason}) after {done}/{todo.Count} - progress is saved, start again later";
+        // Als Pipeline-Schritt nicht als erledigt melden - sonst gilt z. B. Full refresh Schritt 6 als fertig
+        if (HashingByPipeline)
+          throw new InvalidOperationException($"Thumbnail hashing aborted ({abortReason}) after {done}/{todo.Count} - progress is saved, continue later");
         await Task.Delay(8000, CancellationToken.None);
         return;
       }
@@ -433,6 +447,15 @@ namespace vrScraper.Services
           }
         });
 
+        bool ContainsIgnoredPair(List<long> ids)
+        {
+          for (var x = 0; x < ids.Count; x++)
+            for (var y = x + 1; y < ids.Count; y++)
+              if (ignored.Contains(ids[x] < ids[y] ? (ids[x], ids[y]) : (ids[y], ids[x])))
+                return true;
+          return false;
+        }
+
         // Paare zu Gruppen zusammenfassen (Union-Find)
         var parent = Enumerable.Range(0, byVideo.Length).ToArray();
         int Find(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
@@ -470,7 +493,8 @@ namespace vrScraper.Services
             // Erstes Video = Vorschlag zum Behalten (Aufloesung > FPS > Bitrate > Laufzeit > Views)
             Videos = DuplicateMerger.RankForKeep(g.Select(i => videos[byVideo[i].Id])),
             BestDistance = best[g.Key],
-            IsConfident = g.Select(FindStrong).Distinct().Count() == 1
+            // Ein als "keine Dublette" markiertes Paar kann ueber ein drittes Video in dieselbe Gruppe geraten - dann nie "sicher"
+            IsConfident = g.Select(FindStrong).Distinct().Count() == 1 && !ContainsIgnoredPair(g.Select(i => byVideo[i].Id).ToList())
           })
           .Select(g =>
           {
@@ -572,6 +596,18 @@ namespace vrScraper.Services
         var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
         formerKeep = await context.VideoItems.Where(v => v.Id == videoId).Select(v => v.DuplicateOfId).FirstOrDefaultAsync();
         await DuplicateMerger.UnmergeAsync(context, videoId);
+      }
+      // Unmerge = "war keine Dublette": nie wieder mit der Gruppe vorschlagen, sonst mergt "Merge all sure" es erneut
+      if (formerKeep.HasValue)
+      {
+        List<long> group;
+        using (var scope = serviceProvider.CreateScope())
+        {
+          var context = scope.ServiceProvider.GetRequiredService<VrScraperContext>();
+          group = await context.VideoItems.Where(v => v.DuplicateOfId == formerKeep.Value).Select(v => v.Id).ToListAsync();
+        }
+        group.Add(formerKeep.Value);
+        await SplitGroup([videoId], group);
       }
       logger.LogInformation("Unmerged video {Id}", videoId);
       await RefreshAfterMergeChange(formerKeep.HasValue ? [videoId, formerKeep.Value] : [videoId]);
